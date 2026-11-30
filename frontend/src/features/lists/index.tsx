@@ -1,8 +1,9 @@
 import { ListChecks } from 'lucide-react';
 import type { FeatureModule } from '../types';
-import { ListsPage } from './ListsPage';
-import { ListDetailPage } from './ListDetailPage';
-import { PublicListView } from './PublicListView';
+import { lazyNamed } from '../../lib/lazyNamed';
+const ListsPage = lazyNamed(() => import('./ListsPage'), 'ListsPage');
+const ListDetailPage = lazyNamed(() => import('./ListDetailPage'), 'ListDetailPage');
+const PublicListView = lazyNamed(() => import('./PublicListView'), 'PublicListView');
 
 const feature: FeatureModule = {
   routes: [

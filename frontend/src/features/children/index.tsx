@@ -1,7 +1,8 @@
 import { Baby } from 'lucide-react';
 import type { FeatureModule } from '../types';
-import { ChildrenPage } from './ChildrenPage';
-import { ChildDetailPage } from './ChildDetailPage';
+import { lazyNamed } from '../../lib/lazyNamed';
+const ChildrenPage = lazyNamed(() => import('./ChildrenPage'), 'ChildrenPage');
+const ChildDetailPage = lazyNamed(() => import('./ChildDetailPage'), 'ChildDetailPage');
 
 const feature: FeatureModule = {
   routes: [

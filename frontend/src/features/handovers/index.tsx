@@ -1,7 +1,8 @@
 import { ArrowLeftRight } from 'lucide-react';
 import type { FeatureModule } from '../types';
-import { HandoversPage } from './HandoversPage';
-import { HandoverDetailPage } from './HandoverDetailPage';
+import { lazyNamed } from '../../lib/lazyNamed';
+const HandoversPage = lazyNamed(() => import('./HandoversPage'), 'HandoversPage');
+const HandoverDetailPage = lazyNamed(() => import('./HandoverDetailPage'), 'HandoverDetailPage');
 
 const feature: FeatureModule = {
   routes: [

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import api from '../api';
@@ -37,7 +37,11 @@ export const SharePublic = () => {
         </div>
         {failed && <Alert tone="error">{t('share_not_found')}</Alert>}
         {!res && !failed && <Spinner />}
-        {res && View && <View token={token} permission={res.permission} data={res.data} reload={load} />}
+        {res && View && (
+          <Suspense fallback={<Spinner />}>
+            <View token={token} permission={res.permission} data={res.data} reload={load} />
+          </Suspense>
+        )}
         {res && !View && (
           <Card>
             <pre className="text-xs whitespace-pre-wrap">{JSON.stringify(res.data, null, 2)}</pre>

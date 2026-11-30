@@ -1,9 +1,10 @@
 import { BookUser, PhoneCall } from 'lucide-react';
 import type { FeatureModule } from '../types';
-import { CampaignsPage } from './pages/CampaignsPage';
-import { CampaignDetailPage } from './pages/CampaignDetailPage';
-import { ContactsPage } from './pages/ContactsPage';
-import { ContactDetailPage } from './pages/ContactDetailPage';
+import { lazyNamed } from '../../lib/lazyNamed';
+const CampaignsPage = lazyNamed(() => import('./pages/CampaignsPage'), 'CampaignsPage');
+const CampaignDetailPage = lazyNamed(() => import('./pages/CampaignDetailPage'), 'CampaignDetailPage');
+const ContactsPage = lazyNamed(() => import('./pages/ContactsPage'), 'ContactsPage');
+const ContactDetailPage = lazyNamed(() => import('./pages/ContactDetailPage'), 'ContactDetailPage');
 
 const feature: FeatureModule = {
   routes: [

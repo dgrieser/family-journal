@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Outlet, NavLink, useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { BookOpen, Users, Hash, UserCog, User, LogOut, Languages, Menu, X, Bell, Home } from 'lucide-react';
@@ -9,6 +9,7 @@ import { featureNav } from '../features/registry';
 import type { NavItem, NavSection } from '../features/types';
 import { useNotificationCount } from '../hooks/useNotifications';
 import { cn } from '../lib/cn';
+import { Spinner } from '../ui';
 
 const navLinkClass = ({ isActive }: { isActive: boolean }) =>
   cn(
@@ -210,7 +211,9 @@ export const Layout = () => {
       </nav>
 
       <main className="flex-1 min-w-0 p-4 md:p-8">
-        <Outlet />
+        <Suspense fallback={<Spinner />}>
+          <Outlet />
+        </Suspense>
       </main>
     </div>
   );

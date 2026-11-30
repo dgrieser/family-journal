@@ -1,7 +1,8 @@
 import { MessagesSquare } from 'lucide-react';
 import type { FeatureModule } from '../types';
-import { DiscussionsPage } from './DiscussionsPage';
-import { DiscussionDetailPage } from './DiscussionDetailPage';
+import { lazyNamed } from '../../lib/lazyNamed';
+const DiscussionsPage = lazyNamed(() => import('./DiscussionsPage'), 'DiscussionsPage');
+const DiscussionDetailPage = lazyNamed(() => import('./DiscussionDetailPage'), 'DiscussionDetailPage');
 
 const feature: FeatureModule = {
   routes: [

@@ -1,6 +1,7 @@
 import { Wallet } from 'lucide-react';
 import type { FeatureModule } from '../types';
-import { FinancesPage } from './FinancesPage';
+import { lazyNamed } from '../../lib/lazyNamed';
+const FinancesPage = lazyNamed(() => import('./FinancesPage'), 'FinancesPage');
 
 const feature: FeatureModule = {
   routes: [{ path: 'finances', element: <FinancesPage /> }],

@@ -1,6 +1,7 @@
 import { FolderLock } from 'lucide-react';
 import type { FeatureModule } from '../types';
-import { DocumentsPage } from './DocumentsPage';
+import { lazyNamed } from '../../lib/lazyNamed';
+const DocumentsPage = lazyNamed(() => import('./DocumentsPage'), 'DocumentsPage');
 
 const feature: FeatureModule = {
   routes: [

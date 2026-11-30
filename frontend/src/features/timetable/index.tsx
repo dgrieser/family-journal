@@ -1,6 +1,7 @@
 import { School } from 'lucide-react';
 import type { FeatureModule } from '../types';
-import { TimetablePage } from './TimetablePage';
+import { lazyNamed } from '../../lib/lazyNamed';
+const TimetablePage = lazyNamed(() => import('./TimetablePage'), 'TimetablePage');
 
 const feature: FeatureModule = {
   routes: [{ path: 'timetable', element: <TimetablePage /> }],

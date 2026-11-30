@@ -1,7 +1,8 @@
 import { ShieldAlert } from 'lucide-react';
 import type { FeatureModule } from '../types';
-import { IncidentsPage } from './IncidentsPage';
-import { IncidentEditorPage } from './IncidentEditorPage';
+import { lazyNamed } from '../../lib/lazyNamed';
+const IncidentsPage = lazyNamed(() => import('./IncidentsPage'), 'IncidentsPage');
+const IncidentEditorPage = lazyNamed(() => import('./IncidentEditorPage'), 'IncidentEditorPage');
 
 const feature: FeatureModule = {
   routes: [

@@ -1,9 +1,10 @@
 import { CalendarDays } from 'lucide-react';
 import type { FeatureModule } from '../types';
-import { LazyCalendarPage } from './LazyCalendarPage';
+import { lazyNamed } from '../../lib/lazyNamed';
+const CalendarPage = lazyNamed(() => import('./CalendarPage'), 'CalendarPage');
 
 const feature: FeatureModule = {
-  routes: [{ path: 'calendar', element: <LazyCalendarPage /> }],
+  routes: [{ path: 'calendar', element: <CalendarPage /> }],
   nav: [
     {
       to: '/calendar',
