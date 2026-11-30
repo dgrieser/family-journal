@@ -259,3 +259,93 @@ func TestJournalTextMentionsOnlySimpleNames(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func TestItemLevelChangesDoNotOverwriteEachOther(t *testing.T) {
+	f := newFixture(t)
+	h, err := f.s.Create(f.owner, Input{PersonID: &f.childID, ScheduledAt: "2026-12-04T17:30", Items: []ItemInput{{Text: "Jacke"}, {Text: "Schuhe"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jacke, schuhe := h.Items[0].ID, h.Items[1].ID
+	// Two members work on the same stale copy: one ticks, the other adds and removes.
+	if _, err := f.s.UpdateItem(f.owner, h.ID, jacke, ItemPatch{Checked: ptr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.AddItem(f.caregiver, h.ID, ItemInput{Text: "Turnbeutel", Direction: "return"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.s.DeleteItem(f.parent, h.ID, schuhe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.TotalItems != 2 || got.OpenItems != 1 || got.Items[0].ID != jacke || !got.Items[0].Checked || got.Items[1].Direction != "return" {
+		t.Fatalf("unexpected checklist: %+v", got.Items)
+	}
+	if _, err := f.s.UpdateItem(f.viewer, h.ID, jacke, ItemPatch{Checked: ptr(false)}); !errors.Is(err, services.ErrPermission) {
+		t.Fatalf("viewer: %v", err)
+	}
+	if _, err := f.s.UpdateItem(f.owner, h.ID, 999999, ItemPatch{Checked: ptr(false)}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("unknown item: %v", err)
+	}
+	if _, err := f.s.AddItem(f.owner, h.ID, ItemInput{Text: "  "}); err == nil {
+		t.Fatal("empty item accepted")
+	}
+	// Read-only after completion.
+	if _, err := f.s.Complete(f.owner, h.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.AddItem(f.owner, h.ID, ItemInput{Text: "x"}); err == nil {
+		t.Fatal("item added to a completed handover")
+	}
+	if _, err := f.s.UpdateItem(f.owner, h.ID, jacke, ItemPatch{Checked: ptr(false)}); err == nil {
+		t.Fatal("item changed on a completed handover")
+	}
+	if _, err := f.s.DeleteItem(f.owner, h.ID, jacke); err == nil {
+		t.Fatal("item deleted from a completed handover")
+	}
+}
+
+func TestDeleteKeepsEventWithoutCalendarRights(t *testing.T) {
+	f := newFixture(t)
+	// The caregiver creates the handover, an owner adds it to the calendar later.
+	h, err := f.s.Create(f.caregiver, Input{PersonID: &f.childID, ScheduledAt: "2026-12-04T17:30"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := Input{PersonID: &f.childID, ScheduledAt: "2026-12-04T17:30", AddToCalendar: true}
+	h, err = f.s.Update(f.owner, h.ID, in)
+	if err != nil || h.EventID == nil {
+		t.Fatalf("calendar: %+v %v", h, err)
+	}
+	eventID := *h.EventID
+	// The caregiver may delete their handover but not the owner's event.
+	if err := f.s.Delete(f.caregiver, h.ID); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	_ = f.db.Get(&n, `SELECT COUNT(*) FROM events WHERE id = ?`, eventID)
+	if n != 1 {
+		t.Fatal("event of another member was deleted")
+	}
+	// An owner deleting a handover removes its (family) event.
+	h2, _ := f.s.Create(f.caregiver, Input{PersonID: &f.childID, ScheduledAt: "2026-12-05T17:30", AddToCalendar: true})
+	if err := f.s.Delete(f.owner, h2.ID); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.db.Get(&n, `SELECT COUNT(*) FROM events WHERE id = ?`, *h2.EventID)
+	if n != 0 {
+		t.Fatal("owner delete kept the event")
+	}
+	// A private event of someone else stays even for owners.
+	h3, _ := f.s.Create(f.parent, Input{ScheduledAt: "2026-12-06T17:30", AddToCalendar: true})
+	if _, err := f.db.Exec(`UPDATE events SET visibility = 'private' WHERE id = ?`, *h3.EventID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.Delete(f.owner, h3.ID); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.db.Get(&n, `SELECT COUNT(*) FROM events WHERE id = ?`, *h3.EventID)
+	if n != 1 {
+		t.Fatal("private event of another member was deleted")
+	}
+}

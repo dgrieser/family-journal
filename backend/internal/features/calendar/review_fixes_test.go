@@ -154,3 +154,48 @@ func TestExportIncludesMovedOccurrence(t *testing.T) {
 		t.Fatal("series without occurrences in the feed window was exported")
 	}
 }
+
+// Confirmation requests and the pending list use the next actual occurrence:
+// cancelled occurrences are skipped and moved ones count at their new start.
+func TestPendingConfirmationUsesExceptions(t *testing.T) {
+	e := newEnv(t)
+	f := e.family("")
+	a := e.member(f, models.MemberParent)
+	b := e.member(f, models.MemberParent)
+	loc := a.Location()
+	e.svc.Now = func() time.Time { return time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC) }
+	ev := mustCreate(t, e.svc, a, EventInput{Title: "Hilfeplangespräch", Start: "2026-12-07T10:00", End: "2026-12-07T11:00", RRule: "FREQ=WEEKLY;COUNT=4"})
+	occ := func(day int) string { return time.Date(2026, 12, day, 10, 0, 0, 0, loc).UTC().Format(time.RFC3339) }
+
+	// First occurrence cancelled: the next one is 14 December.
+	if err := e.svc.Delete(a, ev.ID, ScopeThis, occ(7)); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.RequestConfirmations(a, ev.ID, []int64{b.UserID}); err != nil {
+		t.Fatal(err)
+	}
+	var body string
+	if err := e.db.Get(&body, `SELECT body FROM notifications WHERE user_id = ? AND kind = 'event.confirmation'`, b.UserID); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, "14.12.2026 10:00") {
+		t.Fatalf("notification should name 14 December: %q", body)
+	}
+	pending, err := e.svc.PendingConfirmations(b)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending: %+v %v", pending, err)
+	}
+	if got := pending[0].Start.In(loc); got.Day() != 14 || got.Hour() != 10 {
+		t.Fatalf("pending start %v, want 14 December 10:00", got)
+	}
+
+	// The 21 December occurrence moved before 14 December becomes the next one.
+	if _, err := e.svc.Update(a, ev.ID, EventInput{Title: "Hilfeplangespräch", Start: "2026-12-10T15:00", End: "2026-12-10T16:30",
+		Scope: ScopeThis, OccurrenceStart: occ(21)}); err != nil {
+		t.Fatal(err)
+	}
+	pending, _ = e.svc.PendingConfirmations(b)
+	if got, end := pending[0].Start.In(loc), pending[0].End.In(loc); got.Day() != 10 || got.Hour() != 15 || end.Hour() != 16 || end.Minute() != 30 {
+		t.Fatalf("pending %v - %v, want 10 December 15:00-16:30", got, end)
+	}
+}

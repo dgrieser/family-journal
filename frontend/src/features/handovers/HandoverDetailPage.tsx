@@ -68,12 +68,12 @@ export const HandoverDetailPage = () => {
     }
   };
 
-  const putItems = async (next: HandoverItem[]) => {
-    data.setData({ ...h, items: next });
+  // Checklist changes go item by item, so members editing at the same time do not undo
+  // each other. The response carries the current checklist of everyone.
+  const changeItems = async (optimistic: HandoverItem[], request: () => Promise<{ data: Handover }>) => {
+    data.setData({ ...h, items: optimistic });
     try {
-      const res = await api.put<Handover>(`/handovers/${h.id}/items`, {
-        items: next.map((it) => ({ id: it.id, text: it.text, direction: it.direction, checked: it.checked })),
-      });
+      const res = await request();
       data.setData(res.data);
     } catch (err) {
       setError(extractError(err, tc('error')));
@@ -81,12 +81,26 @@ export const HandoverDetailPage = () => {
     }
   };
 
+  const toggleItem = (it: HandoverItem) =>
+    changeItems(
+      items.map((x) => (x.id === it.id ? { ...x, checked: !x.checked } : x)),
+      () => api.patch<Handover>(`/handovers/${h.id}/items/${it.id}`, { checked: !it.checked }),
+    );
+
+  const removeItem = (it: HandoverItem) =>
+    changeItems(
+      items.filter((x) => x.id !== it.id),
+      () => api.delete<Handover>(`/handovers/${h.id}/items/${it.id}`),
+    );
+
   const addItem = (dir: Direction) => (e: FormEvent) => {
     e.preventDefault();
     const text = newItem[dir].trim();
     if (!text) return;
     setNewItem((s) => ({ ...s, [dir]: '' }));
-    void putItems([...items, { id: 0, text, direction: dir, checked: false, sort_order: items.length + 1 }]);
+    void changeItems([...items, { id: -Date.now(), text, direction: dir, checked: false, sort_order: items.length + 1 }], () =>
+      api.post<Handover>(`/handovers/${h.id}/items`, { text, direction: dir }),
+    );
   };
 
   const complete = async () => {
@@ -130,10 +144,10 @@ export const HandoverDetailPage = () => {
             <li key={it.id} className="flex items-center gap-2 py-1">
               <button
                 type="button"
-                disabled={!editable}
+                disabled={!editable || it.id < 0}
                 aria-pressed={it.checked}
                 aria-label={it.checked ? t('uncheck') : t('check')}
-                onClick={() => putItems(items.map((x) => (x.id === it.id ? { ...x, checked: !x.checked } : x)))}
+                onClick={() => toggleItem(it)}
                 className={cn(
                   'flex-shrink-0 w-9 h-9 rounded-full border-2 flex items-center justify-center transition-colors disabled:cursor-default',
                   it.checked ? 'bg-emerald-500 border-emerald-500 text-white' : 'border-stone-300 text-transparent',
@@ -142,8 +156,8 @@ export const HandoverDetailPage = () => {
                 <Check size={18} />
               </button>
               <span className={cn('flex-1 min-w-0 text-sm break-words', it.checked ? 'line-through text-stone-400' : 'text-stone-800')}>{it.text}</span>
-              {editable && (
-                <IconButton label={tc('delete')} className="p-2" onClick={() => putItems(items.filter((x) => x.id !== it.id))}>
+              {editable && it.id > 0 && (
+                <IconButton label={tc('delete')} className="p-2" onClick={() => removeItem(it)}>
                   <X size={16} />
                 </IconButton>
               )}

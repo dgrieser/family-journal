@@ -243,21 +243,51 @@ func isOccurrence(ev *Event, t time.Time, loc *time.Location) bool {
 	return isRuleOccurrence(rule, t)
 }
 
-// nextOccurrence returns the first occurrence start of ev at or after t (zero if none).
-func nextOccurrence(ev *Event, t time.Time, loc *time.Location) time.Time {
+// nextOccurrence returns the first actual occurrence of ev that starts at or after t,
+// with exceptions applied: cancelled occurrences are skipped and moved ones count at
+// their new start. ok is false when the series has no such occurrence.
+func nextOccurrence(ev *Event, excs []Exception, t time.Time, loc *time.Location) (occurrence, bool) {
 	loc = ev.zone(loc)
 	if !ev.IsSeries() {
-		return ev.StartsAt
+		return occurrence{Original: ev.StartsAt.UTC(), Start: ev.StartsAt.UTC(), End: ev.EndsAt.UTC()}, true
 	}
 	rule, err := parseRule(*ev.RRule, ev.StartsAt.In(loc))
 	if err != nil {
-		return time.Time{}
+		return occurrence{}, false
 	}
-	n := rule.After(t, true)
-	if n.IsZero() {
-		return n
+	byKey := make(map[int64]*Exception, len(excs))
+	for i := range excs {
+		byKey[excKey(excs[i].OriginalStart)] = &excs[i]
 	}
-	return n.UTC()
+	var best occurrence
+	found := false
+	// The first regular occurrence without an exception.
+	cur, inc := t, true
+	for i := 0; i < maxCount+len(excs); i++ {
+		n := rule.After(cur, inc)
+		if n.IsZero() {
+			break
+		}
+		if byKey[excKey(n)] == nil {
+			best = occurrence{Original: n.UTC(), Start: n.UTC(), End: occurrenceEnd(ev, n, loc)}
+			found = true
+			break
+		}
+		cur, inc = n, false
+	}
+	// Moved occurrences (from any original date) that now start at or after t.
+	for i := range excs {
+		exc := &excs[i]
+		if exc.Cancelled {
+			continue
+		}
+		o := applyException(occurrence{Original: exc.OriginalStart.UTC(), Start: exc.OriginalStart.UTC(), End: occurrenceEnd(ev, exc.OriginalStart, loc)}, exc)
+		if o.Start.Before(t) || (found && !o.Start.Before(best.Start)) || !isRuleOccurrence(rule, exc.OriginalStart) {
+			continue
+		}
+		best, found = o, true
+	}
+	return best, found
 }
 
 // countBefore returns the number of occurrences of ev before t.

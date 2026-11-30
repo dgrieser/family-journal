@@ -63,6 +63,22 @@ func eventLink(ev *Event, start time.Time, loc *time.Location) string {
 	return fmt.Sprintf("/calendar?date=%s&event=%d", start.In(loc).Format("2006-01-02"), ev.ID)
 }
 
+// nextStart returns the start of the next actual occurrence of ev (exceptions applied),
+// or the series start when no occurrence is left.
+func (s *Service) nextStart(ev *Event, now time.Time, loc *time.Location) (time.Time, error) {
+	if !ev.IsSeries() {
+		return ev.StartsAt, nil
+	}
+	excs, err := s.exceptionsFor([]int64{ev.ID})
+	if err != nil {
+		return time.Time{}, err
+	}
+	if o, ok := nextOccurrence(ev, excs[ev.ID], now, loc); ok {
+		return o.Start, nil
+	}
+	return ev.StartsAt, nil
+}
+
 // RequestConfirmations asks members to confirm an event and notifies them.
 func (s *Service) RequestConfirmations(scope services.AccessScope, id int64, userIDs []int64) error {
 	ev, err := s.loadEditable(scope, id)
@@ -94,9 +110,9 @@ func (s *Service) RequestConfirmations(scope services.AccessScope, id int64, use
 		}
 	}
 	loc := scope.Location()
-	start := nextOccurrence(ev, now, loc)
-	if start.IsZero() {
-		start = ev.StartsAt
+	start, err := s.nextStart(ev, now, loc)
+	if err != nil {
+		return err
 	}
 	requester, _ := s.userInfo(scope.UserID)
 	for _, uid := range ids {
@@ -144,9 +160,9 @@ func (s *Service) RespondConfirmation(scope services.AccessScope, id int64, stat
 		return nil
 	}
 	loc := scope.Location()
-	start := nextOccurrence(ev, now, loc)
-	if start.IsZero() {
-		start = ev.StartsAt
+	start, err := s.nextStart(ev, now, loc)
+	if err != nil {
+		return err
 	}
 	name, _ := s.userInfo(scope.UserID)
 	_, locale := s.userInfo(*requestedBy)
@@ -203,17 +219,25 @@ func (s *Service) PendingConfirmations(scope services.AccessScope) ([]PendingCon
 	}
 	loc := scope.Location()
 	now := s.now()
+	var seriesIDs []int64
+	for i := range rows {
+		if rows[i].IsSeries() {
+			seriesIDs = append(seriesIDs, rows[i].ID)
+		}
+	}
+	excs, err := s.exceptionsFor(seriesIDs)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]PendingConfirmation, 0, len(rows))
 	for i := range rows {
 		ev := &rows[i].Event
-		start := ev.StartsAt
-		if ev.IsSeries() {
-			if n := nextOccurrence(ev, now, loc); !n.IsZero() {
-				start = n
-			}
+		o := occurrence{Start: ev.StartsAt.UTC(), End: ev.EndsAt.UTC()}
+		if n, ok := nextOccurrence(ev, excs[ev.ID], now, loc); ok {
+			o = n
 		}
 		p := PendingConfirmation{
-			EventID: ev.ID, Title: ev.Title, Start: start.UTC(), End: occurrenceEnd(ev, start, loc), AllDay: ev.AllDay,
+			EventID: ev.ID, Title: ev.Title, Start: o.Start, End: o.End, AllDay: ev.AllDay,
 			Series: ev.IsSeries(), RequestedBy: rows[i].RequestedBy, RequestedAt: rows[i].RequestedAt,
 		}
 		if rows[i].Requester != nil {

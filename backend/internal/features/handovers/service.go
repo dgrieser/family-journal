@@ -313,19 +313,7 @@ func (s *Service) Update(scope services.AccessScope, id int64, in Input) (*Hando
 			return nil, err
 		}
 	}
-	// The linked calendar event follows the calendar's edit rules: private events only
-	// by their creator, events of others only by owners and parents.
-	eventEditable := true
-	if h.EventID != nil {
-		var ev struct {
-			Visibility string `db:"visibility"`
-			CreatedBy  *int64 `db:"created_by_user_id"`
-		}
-		if err := tx.Get(&ev, `SELECT visibility, created_by_user_id FROM events WHERE id = ? AND family_id = ?`, *h.EventID, scope.FamilyID); err == nil {
-			own := ev.CreatedBy != nil && *ev.CreatedBy == scope.UserID
-			eventEditable = own || (ev.Visibility != "private" && scope.CanEditOthers())
-		}
-	}
+	eventEditable := h.EventID == nil || canEditEvent(tx, scope, *h.EventID)
 	if !in.AddToCalendar && h.EventID != nil && !eventEditable {
 		return nil, services.ErrPermission
 	}
@@ -346,8 +334,10 @@ func (s *Service) Update(scope services.AccessScope, id int64, in Input) (*Hando
 		if _, err := tx.Exec(`DELETE FROM event_participants WHERE event_id = ? AND person_id IS NOT NULL`, *h.EventID); err != nil {
 			return nil, err
 		}
-		if _, err := tx.Exec(`INSERT INTO event_participants (event_id, person_id) VALUES (?, ?)`, *h.EventID, in.PersonID); err != nil {
-			return nil, err
+		if in.PersonID != nil {
+			if _, err := tx.Exec(`INSERT INTO event_participants (event_id, person_id) VALUES (?, ?)`, *h.EventID, *in.PersonID); err != nil {
+				return nil, err
+			}
 		}
 	case !in.AddToCalendar && h.EventID != nil:
 		if _, err := tx.Exec(`DELETE FROM events WHERE id = ? AND family_id = ? AND source = 'handover'`, *h.EventID, scope.FamilyID); err != nil {
@@ -465,7 +455,25 @@ func (s *Service) createEvent(tx *sqlx.Tx, scope services.AccessScope, handoverI
 	return err
 }
 
-// Delete removes a handover and its calendar event (creator, owner or parent).
+// canEditEvent applies the calendar's edit rules to a linked event: private events only
+// by their creator, events of others only by owners and parents. A missing event counts
+// as editable (there is nothing to protect).
+func canEditEvent(q sqlx.Queryer, scope services.AccessScope, eventID int64) bool {
+	var ev struct {
+		Visibility string `db:"visibility"`
+		CreatedBy  *int64 `db:"created_by_user_id"`
+	}
+	if err := sqlx.Get(q, &ev, `SELECT visibility, created_by_user_id FROM events WHERE id = ? AND family_id = ?`, eventID, scope.FamilyID); err != nil {
+		return true
+	}
+	own := ev.CreatedBy != nil && *ev.CreatedBy == scope.UserID
+	return own || (ev.Visibility != "private" && scope.CanEditOthers())
+}
+
+// Delete removes a handover (creator, owner or parent). Its calendar event is deleted
+// only when the member may edit that event under the calendar rules; otherwise the
+// event stays untouched (a member without calendar rights must not change it, not even
+// its source link) and only the handover is removed.
 func (s *Service) Delete(scope services.AccessScope, id int64) error {
 	if err := scope.Require(services.CapHandoversWrite); err != nil {
 		return err
@@ -477,11 +485,120 @@ func (s *Service) Delete(scope services.AccessScope, id int64) error {
 	if !scope.CanEditOthers() && (h.CreatedByUserID == nil || *h.CreatedByUserID != scope.UserID) {
 		return services.ErrPermission
 	}
-	if _, err := s.DB.Exec(`DELETE FROM events WHERE family_id = ? AND source = 'handover' AND source_ref = ?`, scope.FamilyID, fmt.Sprintf("handover:%d", id)); err != nil {
+	tx, err := s.DB.Beginx()
+	if err != nil {
 		return err
 	}
-	_, err = s.DB.Exec(`DELETE FROM handovers WHERE id = ? AND family_id = ?`, id, scope.FamilyID)
-	return err
+	defer func() { _ = tx.Rollback() }()
+	var eventIDs []int64
+	if err := tx.Select(&eventIDs, `SELECT id FROM events WHERE family_id = ? AND source = 'handover' AND source_ref = ?`, scope.FamilyID, fmt.Sprintf("handover:%d", id)); err != nil {
+		return err
+	}
+	for _, eid := range eventIDs {
+		if !canEditEvent(tx, scope, eid) {
+			continue
+		}
+		if _, err := tx.Exec(`DELETE FROM events WHERE id = ? AND family_id = ?`, eid, scope.FamilyID); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM handovers WHERE id = ? AND family_id = ?`, id, scope.FamilyID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// editableHandover loads a planned handover for checklist changes.
+func (s *Service) editableHandover(scope services.AccessScope, id int64) error {
+	if err := scope.Require(services.CapHandoversWrite); err != nil {
+		return err
+	}
+	h, err := s.load(scope.FamilyID, id)
+	if err != nil {
+		return err
+	}
+	if h.Status == "done" {
+		return httpx.Invalid("a completed handover cannot be changed")
+	}
+	return nil
+}
+
+func (s *Service) touch(id int64) {
+	_, _ = s.DB.Exec(`UPDATE handovers SET updated_at = UTC_TIMESTAMP() WHERE id = ?`, id)
+}
+
+// AddItem appends one checklist entry. Item-level changes do not overwrite what other
+// members changed at the same time.
+func (s *Service) AddItem(scope services.AccessScope, id int64, in ItemInput) (*Handover, error) {
+	if err := s.editableHandover(scope, id); err != nil {
+		return nil, err
+	}
+	items, err := validateItems([]ItemInput{in})
+	if err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return nil, httpx.Invalid("text is required")
+	}
+	it := items[0]
+	if _, err := s.DB.Exec(`INSERT INTO handover_items (handover_id, text, direction, checked, sort_order)
+		SELECT ?, ?, ?, FALSE, COALESCE(MAX(sort_order), 0) + 1 FROM handover_items WHERE handover_id = ?`, id, it.Text, it.Direction, id); err != nil {
+		return nil, err
+	}
+	s.touch(id)
+	return s.load(scope.FamilyID, id)
+}
+
+// ItemPatch changes single fields of a checklist entry; nil fields stay unchanged.
+type ItemPatch struct {
+	Checked *bool   `json:"checked"`
+	Text    *string `json:"text"`
+}
+
+// UpdateItem ticks, unticks or renames one checklist entry.
+func (s *Service) UpdateItem(scope services.AccessScope, id, itemID int64, p ItemPatch) (*Handover, error) {
+	if err := s.editableHandover(scope, id); err != nil {
+		return nil, err
+	}
+	var n int
+	if err := s.DB.Get(&n, `SELECT COUNT(*) FROM handover_items WHERE id = ? AND handover_id = ?`, itemID, id); err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return nil, sql.ErrNoRows
+	}
+	if p.Text != nil {
+		text := strings.TrimSpace(*p.Text)
+		if text == "" || len([]rune(text)) > 1000 {
+			return nil, httpx.Invalid("item text is required (max. 1000 characters)")
+		}
+		if _, err := s.DB.Exec(`UPDATE handover_items SET text = ? WHERE id = ? AND handover_id = ?`, text, itemID, id); err != nil {
+			return nil, err
+		}
+	}
+	if p.Checked != nil {
+		if _, err := s.DB.Exec(`UPDATE handover_items SET checked = ? WHERE id = ? AND handover_id = ?`, *p.Checked, itemID, id); err != nil {
+			return nil, err
+		}
+	}
+	s.touch(id)
+	return s.load(scope.FamilyID, id)
+}
+
+// DeleteItem removes one checklist entry.
+func (s *Service) DeleteItem(scope services.AccessScope, id, itemID int64) (*Handover, error) {
+	if err := s.editableHandover(scope, id); err != nil {
+		return nil, err
+	}
+	res, err := s.DB.Exec(`DELETE FROM handover_items WHERE id = ? AND handover_id = ?`, itemID, id)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, sql.ErrNoRows
+	}
+	s.touch(id)
+	return s.load(scope.FamilyID, id)
 }
 
 // Complete marks a handover as done, writes a journal entry with #Uebergabe and

@@ -30,6 +30,9 @@ func Register(d *platform.Deps) {
 	d.API.Delete("/handovers/:id", h.remove)
 	d.API.Post("/handovers/:id/done", h.done)
 	d.API.Put("/handovers/:id/items", h.items)
+	d.API.Post("/handovers/:id/items", h.addItem)
+	d.API.Patch("/handovers/:id/items/:itemId", h.updateItem)
+	d.API.Delete("/handovers/:id/items/:itemId", h.deleteItem)
 	d.Scheduler.Register("handovers.reminders", 5*time.Minute, s.RunReminders)
 }
 
@@ -146,6 +149,59 @@ func (h *handler) saveSettings(c *fiber.Ctx) error {
 	out, err := h.s.SaveSettings(middleware.Scope(c), in)
 	if err != nil {
 		return httpx.Error(err, "failed to save settings")
+	}
+	return c.JSON(out)
+}
+
+func (h *handler) addItem(c *fiber.Ctx) error {
+	id, err := httpx.ID(c, "id")
+	if err != nil {
+		return err
+	}
+	var in ItemInput
+	if err := httpx.Body(c, &in); err != nil {
+		return err
+	}
+	out, err := h.s.AddItem(middleware.Scope(c), id, in)
+	if err != nil {
+		return httpx.Error(err, "failed to add checklist item")
+	}
+	return c.Status(fiber.StatusCreated).JSON(out)
+}
+
+func itemIDs(c *fiber.Ctx) (int64, int64, error) {
+	id, err := httpx.ID(c, "id")
+	if err != nil {
+		return 0, 0, err
+	}
+	itemID, err := httpx.ID(c, "itemId")
+	return id, itemID, err
+}
+
+func (h *handler) updateItem(c *fiber.Ctx) error {
+	id, itemID, err := itemIDs(c)
+	if err != nil {
+		return err
+	}
+	var p ItemPatch
+	if err := httpx.Body(c, &p); err != nil {
+		return err
+	}
+	out, err := h.s.UpdateItem(middleware.Scope(c), id, itemID, p)
+	if err != nil {
+		return httpx.Error(err, "failed to update checklist item")
+	}
+	return c.JSON(out)
+}
+
+func (h *handler) deleteItem(c *fiber.Ctx) error {
+	id, itemID, err := itemIDs(c)
+	if err != nil {
+		return err
+	}
+	out, err := h.s.DeleteItem(middleware.Scope(c), id, itemID)
+	if err != nil {
+		return httpx.Error(err, "failed to delete checklist item")
 	}
 	return c.JSON(out)
 }
