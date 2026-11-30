@@ -160,6 +160,8 @@ export const EventDialog = ({
   const [scopeFor, setScopeFor] = useState<'edit' | 'delete' | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  // Set once a new event was created, so a retry after a failed upload never creates it twice.
+  const [createdId, setCreatedId] = useState<number | null>(null);
   const [requestIds, setRequestIds] = useState<number[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
   const detail = useAsync(() => (occ ? calendarApi.get(occ.id) : Promise.resolve(null)), [occ?.id]);
@@ -202,8 +204,19 @@ export const EventDialog = ({
       if (occ) {
         await calendarApi.update(occ.id, { ...input, scope, occurrence_start: occ.occurrence_start });
       } else {
-        const created = await calendarApi.create(input);
-        for (const file of pendingFiles) await calendarApi.uploadAttachment(created.id, file);
+        let id = createdId;
+        if (id == null) {
+          id = (await calendarApi.create(input)).id;
+          setCreatedId(id);
+        } else {
+          await calendarApi.update(id, input);
+        }
+        let remaining = [...pendingFiles];
+        for (const file of pendingFiles) {
+          await calendarApi.uploadAttachment(id, file);
+          remaining = remaining.filter((f) => f !== file);
+          setPendingFiles(remaining);
+        }
       }
       onSaved();
     } catch (err) {
