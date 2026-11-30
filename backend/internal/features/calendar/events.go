@@ -3,6 +3,7 @@ package calendar
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -473,6 +474,16 @@ func (s *Service) updateAll(scope services.AccessScope, ev *Event, d *eventData,
 			d.Title, d.Description, d.Location, start.UTC(), end.UTC(), d.AllDay, d.RRule, seriesZone(d), d.Category, d.Color, d.Visibility,
 			scope.UserID, ev.ID, scope.FamilyID); err != nil {
 			return err
+		}
+		// A planned handover follows its calendar event (time and place), so reminders
+		// and the dashboard agree with the calendar.
+		if ev.Source == "handover" && ev.SourceRef != nil && strings.HasPrefix(*ev.SourceRef, "handover:") {
+			if hid, err := strconv.ParseInt(strings.TrimPrefix(*ev.SourceRef, "handover:"), 10, 64); err == nil {
+				if _, err := tx.Exec(`UPDATE handovers SET scheduled_at = ?, location = ?, updated_at = UTC_TIMESTAMP()
+					WHERE id = ? AND family_id = ? AND status = 'planned'`, start.UTC(), d.Location, hid, scope.FamilyID); err != nil {
+					return err
+				}
+			}
 		}
 		if err := replaceParticipants(tx, ev.ID, d); err != nil {
 			return err
