@@ -58,6 +58,8 @@ export const parseRRule = (rrule: string | null, startDate: string): Repeat => {
     r.count = Number(parts.COUNT);
   }
   if (Object.keys(parts).some((k) => !KNOWN.has(k))) r.custom = rrule;
+  // The editor always writes the default week start (Monday); keep other week starts as they are.
+  if (parts.WKST && parts.WKST !== 'MO') r.custom = rrule;
   return r;
 };
 

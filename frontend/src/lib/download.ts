@@ -4,8 +4,17 @@ import api from '../api';
 export async function downloadFile(path: string, params?: Record<string, unknown>, fallbackName = 'download') {
   const res = await api.get<Blob>(path, { params, responseType: 'blob' });
   const disposition = String(res.headers['content-disposition'] || '');
-  const match = /filename="?([^";]+)"?/i.exec(disposition);
-  const name = match ? decodeURIComponent(match[1]) : fallbackName;
+  // filename* (RFC 5987) is percent-encoded; plain filename is literal text.
+  const extended = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(disposition);
+  const plain = /filename\s*=\s*"?([^";]+)"?/i.exec(disposition);
+  let name = plain ? plain[1] : fallbackName;
+  if (extended) {
+    try {
+      name = decodeURIComponent(extended[1]);
+    } catch {
+      /* keep the plain name */
+    }
+  }
   const url = URL.createObjectURL(res.data);
   const a = document.createElement('a');
   a.href = url;
