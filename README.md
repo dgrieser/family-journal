@@ -2,6 +2,27 @@
 
 Family Journal is a full-stack application for documenting daily care activities for children with officially recognized care levels. Go/Fiber backend together with React frontend, plus a MySQL database via Docker Compose.
 
+## Features
+
+- **Journal** (Log-Buch): dated entries with #tags, @persons, comments and attachments; editable default tags; PDF/CSV export with filters.
+- **Family space**: members with roles (owner, parent, caregiver, viewer), invitations by link or email, family timezone, currency and region.
+- **Dashboard**: next events, appointment search queue, today's timetable, tasks, next handover, open discussions.
+- **Calendar**: recurring events, exceptions, reminders, confirmation requests, attachments, public and school holidays (OpenHolidays API), ICS export, subscription feeds and external calendar import.
+- **Appointment search** (contact campaigns): shared contact book with phone hours, several campaigns in parallel, "call next" queue with reachability, attempt protocol (phone, email, letter, ...), follow-up reminders, appointments into the calendar, CSV/list import, PDF/CSV contact protocol with signature line.
+- **Children**: child info vault (health, medication, vaccinations, sizes, doctors, emergency contacts, insurance, care level), emergency sheet PDF.
+- **Documents**: folder vault per child and a parents-only area, in-browser scanner with perspective correction, "save attachment to documents".
+- **School timetable**: weekly grid with A/B weeks, import from `web-untis-cli` (JSON or ICS) or from a photo/PDF (AI).
+- **Lists and tasks**: packing, shopping, wish and to-do lists, templates, assignees, reminders, public share links for wishlists.
+- **Handovers**: child status, take/return checklist, reminders, journal entry on completion.
+- **Discussions**: structured threads with open/closed status and result, PDF/CSV export, tone check with optional AI rewrite.
+- **Private incident log**: only visible to its author, optional AI help for a factual protocol, PDF export.
+- **Finances**: expenses with split keys, recurring expenses, receipt recognition (AI), reports, balance, PDF/CSV export.
+- **Notifications**: in-app and email per kind; **GDPR export** of your own data.
+
+AI features are optional: they need an LLM configured on the server (see below) and must be enabled per family.
+
+Architecture and conventions for contributors: [`docs/architecture.md`](docs/architecture.md). Feature plan: [`docs/plans/coparently-features-and-contact-campaigns.md`](docs/plans/coparently-features-and-contact-campaigns.md).
+
 ## Tech stack
 
 - **Frontend:** React + TypeScript, Vite, TailwindCSS, Zustand, React Router, react-i18next (de/en), served by nginx.
@@ -99,6 +120,16 @@ Services:
 | `SMTP_USER` | SMTP authentication username | *(optional)* |
 | `SMTP_PASSWORD` | SMTP authentication password | *(optional)* |
 | `SMTP_FROM` | Sender address used in outgoing emails | *(optional)* |
+| `PUBLIC_BASE_URL` | Browser-facing URL used in invitation, share and calendar feed links | `http://localhost:3000` |
+| `SCHEDULER_ENABLED` | Run background jobs (reminders, follow-ups, holidays, recurring expenses, external calendars) | `true` |
+| `HOLIDAYS_API_URL` | OpenHolidays API base URL; empty disables holiday import | `https://openholidaysapi.org` |
+| `LLM_PROVIDER` | `openai`, `anthropic` or `mock`; empty detects from `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | *(optional)* |
+| `LLM_API_KEY` | API key of the LLM provider | *(optional)* |
+| `LLM_BASE_URL` | Base URL for OpenAI-compatible servers (Ollama, vLLM, LiteLLM, ...) | *(optional)* |
+| `LLM_MODEL` | Model for text tasks | provider default (Anthropic) |
+| `LLM_VISION_MODEL` | Model for images and PDFs (receipts, timetables) | `LLM_MODEL` |
+| `LLM_TIMEOUT_SECONDS` | Timeout per LLM request | `120` |
+| `LLM_REASONING_EFFORT` | Optional reasoning effort (`low`, `medium`, `high`) | *(optional)* |
 
 ### Frontend
 
@@ -130,6 +161,10 @@ To bootstrap the first admin account, set `ADMIN_EMAIL` to the email of an alrea
 
 ## Database migrations
 
+The backend applies all files in `backend/migrations` in file name order at start-up and records them in `schema_migrations`. Migration `009_families.sql` moves all existing users and content into one shared family (the first admin becomes owner, other admins parents, other users caregivers); owners can change roles on the Family page.
+
+To apply them by hand:
+
 Run migration SQL files against MySQL in order:
 
 ```bash
@@ -138,6 +173,8 @@ mysql -u root -p familyjournal < backend/migrations/002_session_store.sql
 ```
 
 ## API overview
+
+The sections below cover the core journal API. Feature endpoints (family, calendar, campaigns, contacts, children, documents, timetables, lists, handovers, finances, discussions, incidents, notifications, share links, exports) are registered in `backend/internal/features/*/register.go`.
 
 All endpoints are namespaced under `/api/v1`.
 Error responses are JSON in the form `{ "error": "message" }`.
@@ -235,14 +272,24 @@ Hashtag payload:
 - Browser requests should go through the frontend origin in Docker (`http://localhost:3000`), which forwards API and upload traffic to the backend.
 
 ### Access scope
-- Non-admin users can only read and modify their own posts, comments, persons, and hashtags.
-- Admin users can read and manage items across users via the regular content endpoints.
+- All content belongs to a family. Members read the family's content according to their role; owners and parents may change items of all members, caregivers only their own, viewers nothing.
+- The system admin role only manages user approval and gives no access to family content.
+- The full permission matrix is in `backend/internal/services/permissions.go`.
 
 ## MySQL schema
 
 See `backend/migrations/001_init.sql` and `backend/migrations/002_session_store.sql` for the full schema, including persistent session storage.
 
 ## Tests
+
+Database tests run against MySQL when `FJ_TEST_MYSQL_DSN` is set (each test creates and drops its own database):
+
+```bash
+docker run -d --name fj-dev-mysql -p 33306:3306 -e MYSQL_ROOT_PASSWORD=devpass mysql:8.3
+cd backend
+FJ_TEST_MYSQL_DSN='root:devpass@tcp(127.0.0.1:33306)/?parseTime=true' go test ./...
+cd ../frontend && npx tsc -b && npx eslint .
+```
 
 Run backend tests:
 
