@@ -7,7 +7,7 @@ import { documentsApi } from '../api';
 import { CATEGORIES, type Category, type Folder } from '../types';
 import { FolderSelect } from '../components/FolderTree';
 import { CornerEditor } from './CornerEditor';
-import { applyFilter, defaultQuad, outputSize, warp, type Quad } from './perspective';
+import { applyFilter, defaultQuad, isValidQuad, outputSize, warp, type Quad } from './perspective';
 
 /** Longest side of the working copy of a photo (keeps memory and warp time low). */
 const MAX_SOURCE = 2400;
@@ -120,7 +120,19 @@ export const ScannerDialog = ({ folders, folderId, onClose, onDone }: { folders:
 
   const applyCorners = () => {
     if (!editing) return;
-    setPages((ps) => ps.map((p) => (p.id === editing.id ? { ...p, quad: editing.quad, ...warpPage(p.source, editing.quad) } : p)));
+    const page = pages.find((p) => p.id === editing.id);
+    if (!page) return;
+    // Compute the warp outside the state update so a bad selection can be corrected.
+    let warped: ReturnType<typeof warpPage>;
+    try {
+      if (!isValidQuad(editing.quad)) throw new Error('invalid corners');
+      warped = warpPage(page.source, editing.quad);
+    } catch {
+      setError(t('scan_corners_invalid'));
+      return;
+    }
+    setError(null);
+    setPages((ps) => ps.map((p) => (p.id === editing.id ? { ...p, quad: editing.quad, ...warped } : p)));
     setEditing(null);
   };
 

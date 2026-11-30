@@ -146,3 +146,19 @@ export function defaultQuad(width: number, height: number, inset = 0.04): Quad {
     { x: dx, y: height - dy },
   ];
 }
+
+/** True when the four corners form a convex quadrilateral with a usable area. */
+export const isValidQuad = (q: Quad): boolean => {
+  let sign = 0;
+  for (let i = 0; i < 4; i++) {
+    const a = q[i];
+    const b = q[(i + 1) % 4];
+    const c = q[(i + 2) % 4];
+    const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+    if (Math.abs(cross) < 1) return false;
+    const s = Math.sign(cross);
+    if (sign !== 0 && s !== sign) return false;
+    sign = s;
+  }
+  return true;
+};

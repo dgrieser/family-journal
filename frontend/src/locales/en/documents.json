@@ -56,5 +56,6 @@
   "scan_save_one": "Save as PDF (1 page)",
   "scan_save_other": "Save as PDF ({{count}} pages)",
   "scan_no_pages": "Please add at least one page.",
-  "scan_image_error": "The image could not be read."
+  "scan_image_error": "The image could not be read.",
+  "scan_corners_invalid": "The corners do not form a valid quadrilateral. Please adjust them."
 }
