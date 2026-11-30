@@ -59,9 +59,12 @@ func (h *handler) journalPosts(c *fiber.Ctx) (services.AccessScope, journalQuery
 	if err != nil {
 		return scope, q, nil, err
 	}
-	posts, err := h.d.Service.ListAllPosts(scope, q.filter, q.hashtags, q.persons, q.search, maxExportPosts)
+	posts, err := h.d.Service.ListAllPosts(scope, q.filter, q.hashtags, q.persons, q.search, maxExportPosts+1)
 	if err != nil {
 		return scope, q, nil, httpx.Error(err, "failed to load posts")
+	}
+	if len(posts) > maxExportPosts {
+		return scope, q, nil, fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("more than %d entries match; narrow the period or filters", maxExportPosts))
 	}
 	// Oldest first reads better in a protocol.
 	for i, j := 0, len(posts)-1; i < j; i, j = i+1, j-1 {

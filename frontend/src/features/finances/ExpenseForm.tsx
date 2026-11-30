@@ -85,6 +85,7 @@ export const ExpenseForm = ({ expense, categories, members, onClose, onSaved, on
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (uploading) return; // wait for the receipt upload, or the receipt would be lost
     const cents = parseAmount(amount);
     if (!Number.isFinite(cents) || cents <= 0) {
       setError(t('invalid_amount'));
@@ -137,7 +138,7 @@ export const ExpenseForm = ({ expense, categories, members, onClose, onSaved, on
           <Button variant="secondary" onClick={onClose}>
             {tc('cancel')}
           </Button>
-          <Button type="submit" form="expense-form" loading={saving}>
+          <Button type="submit" form="expense-form" loading={saving} disabled={uploading}>
             {tc('save')}
           </Button>
         </>
