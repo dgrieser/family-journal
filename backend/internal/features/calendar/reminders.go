@@ -81,12 +81,14 @@ func (s *Service) SendDueReminders(ctx context.Context, now time.Time) error {
 }
 
 func (s *Service) sendReminder(r *reminderRow, o occurrence, loc *time.Location) error {
-	res, err := s.DB.Exec(`INSERT IGNORE INTO event_reminder_log (event_id, user_id, minutes_before, occurrence_start, sent_at)
-		VALUES (?, ?, ?, ?, UTC_TIMESTAMP())`, r.ID, r.UserID, r.Minutes, o.Original.UTC())
-	if err != nil {
+	// Skip reminders already logged. The log row is written only after delivery; the
+	// notification's DedupeKey keeps a retry after a crash from sending it twice.
+	var sent bool
+	if err := s.DB.Get(&sent, `SELECT EXISTS(SELECT 1 FROM event_reminder_log WHERE event_id = ? AND user_id = ? AND minutes_before = ? AND occurrence_start = ?)`,
+		r.ID, r.UserID, r.Minutes, o.Original.UTC()); err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if sent {
 		return nil
 	}
 	title := r.Title
@@ -101,7 +103,7 @@ func (s *Service) sendReminder(r *reminderRow, o occurrence, loc *time.Location)
 	if location != nil {
 		body += "\n" + *location
 	}
-	return s.Notify.Send(notify.Message{
+	if err := s.Notify.Send(notify.Message{
 		FamilyID:  r.FamilyID,
 		UserIDs:   []int64{r.UserID},
 		Kind:      "event.reminder",
@@ -109,5 +111,10 @@ func (s *Service) sendReminder(r *reminderRow, o occurrence, loc *time.Location)
 		Body:      body,
 		Link:      eventLink(&r.Event, o.Start, loc),
 		DedupeKey: fmt.Sprintf("event.reminder:%d:%d:%d", r.ID, r.Minutes, o.Original.Unix()),
-	})
+	}); err != nil {
+		return err // not logged: the next run retries within the grace period
+	}
+	_, err := s.DB.Exec(`INSERT IGNORE INTO event_reminder_log (event_id, user_id, minutes_before, occurrence_start, sent_at)
+		VALUES (?, ?, ?, ?, UTC_TIMESTAMP())`, r.ID, r.UserID, r.Minutes, o.Original.UTC())
+	return err
 }
