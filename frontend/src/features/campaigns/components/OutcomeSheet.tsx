@@ -97,6 +97,7 @@ export const OutcomeSheet = ({
   const [finish, setFinish] = useState(false);
   const [resultNote, setResultNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [savedAttemptId, setSavedAttemptId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [initialized, setInitialized] = useState(false);
 
@@ -143,7 +144,10 @@ export const OutcomeSheet = ({
     setBusy(true);
     setError(null);
     try {
-      const { attempt } = await campaignsApi.logAttempt(target.entryId, {
+      // A retry after a failed follow-up step reuses the attempt that was already logged.
+      let attemptId = savedAttemptId;
+      if (attemptId == null) {
+        const { attempt } = await campaignsApi.logAttempt(target.entryId, {
         channel,
         outcome,
         used_value: usedValue,
@@ -152,13 +156,16 @@ export const OutcomeSheet = ({
         duration_minutes: duration ? Number(duration) : null,
         new_status: status,
         next_action_at: next ? localInputToIso(next) : null,
-      });
+        });
+        attemptId = attempt.id;
+        setSavedAttemptId(attempt.id);
+      }
       let message = t('saved_attempt');
       if (status === 'waitlist' && (waitPos || waitEstimate)) {
         await campaignsApi.updateEntry(target.entryId, { waitlist_position: waitPos ? Number(waitPos) : null, waitlist_estimate: waitEstimate });
       }
       if (status === 'appointment') {
-        await campaignsApi.createAppointment(target.entryId, { ...appt, attempt_id: attempt.id, finish_campaign: finish, result_note: resultNote });
+        await campaignsApi.createAppointment(target.entryId, { ...appt, attempt_id: attemptId, finish_campaign: finish, result_note: resultNote });
         message = finish ? t('saved_campaign_done') : t('saved_appointment');
       }
       onSaved(goNext && !finish, message);

@@ -55,11 +55,14 @@ export const Profile = () => {
   };
 
   const togglePref = async (kind: string, field: 'in_app' | 'email', value: boolean) => {
-    const next = (prefs.data ?? []).map((p) => (p.kind === kind ? { ...p, [field]: value } : p));
-    prefs.setData(next);
+    const current = (prefs.data ?? []).find((p) => p.kind === kind);
+    if (!current) return;
+    const changed = { ...current, [field]: value };
+    prefs.setData((prefs.data ?? []).map((p) => (p.kind === kind ? changed : p)));
     try {
-      const res = await api.put<Pref[]>('/notification-prefs', next);
-      prefs.setData(res.data);
+      // Only the changed kind is sent, so overlapping saves of different checkboxes never
+      // overwrite each other; the optimistic state stays as the source of truth.
+      await api.put<Pref[]>('/notification-prefs', [changed]);
     } catch (err) {
       show('error', extractError(err, t('error')));
       void prefs.reload();
