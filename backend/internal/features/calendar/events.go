@@ -659,7 +659,9 @@ func (s *Service) updateFollowing(scope services.AccessScope, ev *Event, d *even
 	if err != nil {
 		return 0, err
 	}
-	if d.RRule != nil && *d.RRule == *ev.RRule {
+	// Keep the remaining COUNT when the rule is unchanged or only the weekdays moved
+	// (dragging an occurrence to another day) and the limit itself was not edited.
+	if d.RRule != nil && (*d.RRule == *ev.RRule || sameRuleExceptByDay(*d.RRule, *ev.RRule)) {
 		if c := ruleCount(*ev.RRule); c > 0 {
 			left := c - countBefore(ev, occ, loc)
 			if left < 1 {
@@ -771,4 +773,19 @@ func (s *Service) deleteEvent(familyID, id int64) error {
 	}
 	_, err := s.DB.Exec(`DELETE FROM events WHERE id = ? AND family_id = ?`, id, familyID)
 	return err
+}
+
+// sameRuleExceptByDay reports whether two RRULEs differ at most in BYDAY.
+func sameRuleExceptByDay(a, b string) bool {
+	norm := func(r string) string {
+		var parts []string
+		for _, p := range strings.Split(strings.TrimPrefix(r, "RRULE:"), ";") {
+			if p != "" && !strings.HasPrefix(strings.ToUpper(p), "BYDAY=") {
+				parts = append(parts, strings.ToUpper(p))
+			}
+		}
+		sort.Strings(parts)
+		return strings.Join(parts, ";")
+	}
+	return norm(a) == norm(b)
 }

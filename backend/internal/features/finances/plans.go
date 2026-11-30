@@ -335,9 +335,18 @@ func (s *Service) runPlan(ctx context.Context, id int64, today time.Time) error 
 	if err := tx.Select(&custom, `SELECT user_id, share_basis_points FROM expense_plan_shares WHERE plan_id = ? ORDER BY user_id`, id); err != nil {
 		return err
 	}
+	// The payer must still be an owner or parent; otherwise book without payer and split equally.
 	var payer int64
-	if p.PaidByUserID != nil {
-		payer = *p.PaidByUserID
+	paidBy := p.PaidByUserID
+	if paidBy != nil {
+		for _, m := range members {
+			if m == *paidBy {
+				payer = m
+			}
+		}
+		if payer == 0 {
+			paidBy = nil
+		}
 	}
 	mode, shares, err := ResolveShares(p.SplitMode, custom, payer, members, nil)
 	if err != nil || (mode == SplitFullSelf && payer == 0) {
@@ -353,7 +362,7 @@ func (s *Service) runPlan(ctx context.Context, id int64, today time.Time) error 
 		res, err := tx.Exec(`INSERT IGNORE INTO expenses (family_id, person_id, category_id, title, amount_cents, currency, spent_on, paid_by_user_id,
 				split_mode, notes, plan_id, created_by_user_id, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())`,
-			p.FamilyID, p.PersonID, p.CategoryID, p.Title, p.AmountCents, p.Currency, next.Format("2006-01-02"), p.PaidByUserID,
+			p.FamilyID, p.PersonID, p.CategoryID, p.Title, p.AmountCents, p.Currency, next.Format("2006-01-02"), paidBy,
 			mode, p.Notes, p.ID, p.CreatedByUserID)
 		if err != nil {
 			return err

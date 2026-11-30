@@ -313,11 +313,29 @@ func (s *Service) Update(scope services.AccessScope, id int64, in Input) (*Hando
 			return nil, err
 		}
 	}
+	// The linked calendar event follows the calendar's edit rules: private events only
+	// by their creator, events of others only by owners and parents.
+	eventEditable := true
+	if h.EventID != nil {
+		var ev struct {
+			Visibility string `db:"visibility"`
+			CreatedBy  *int64 `db:"created_by_user_id"`
+		}
+		if err := tx.Get(&ev, `SELECT visibility, created_by_user_id FROM events WHERE id = ? AND family_id = ?`, *h.EventID, scope.FamilyID); err == nil {
+			own := ev.CreatedBy != nil && *ev.CreatedBy == scope.UserID
+			eventEditable = own || (ev.Visibility != "private" && scope.CanEditOthers())
+		}
+	}
+	if !in.AddToCalendar && h.EventID != nil && !eventEditable {
+		return nil, services.ErrPermission
+	}
 	switch {
 	case in.AddToCalendar && h.EventID == nil:
 		if err := s.createEvent(tx, scope, id, in.PersonID, v); err != nil {
 			return nil, err
 		}
+	case in.AddToCalendar && h.EventID != nil && !eventEditable:
+		// Keep the event as it is; the handover itself is still updated.
 	case in.AddToCalendar && h.EventID != nil:
 		if _, err := tx.Exec(`UPDATE events SET title = ?, location = ?, starts_at = ?, ends_at = ?, updated_by_user_id = ?, updated_at = UTC_TIMESTAMP()
 			WHERE id = ? AND family_id = ?`, s.eventTitle(tx, scope, in.PersonID), v.location, v.scheduledAt, v.scheduledAt.Add(30*time.Minute),
