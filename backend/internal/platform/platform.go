@@ -68,18 +68,50 @@ func (d *Deps) AI(scope services.AccessScope) (*llm.Client, error) {
 	if !scope.Can(services.CapAI) {
 		return nil, services.ErrPermission
 	}
-	var n int
-	if err := d.DB.Get(&n, `SELECT COUNT(*) FROM llm_usage WHERE family_id = ? AND created_at > ?`, scope.FamilyID, time.Now().UTC().Add(-time.Hour)); err != nil {
+	if err := d.reserveAI(scope); err != nil {
 		return nil, err
-	}
-	if n >= AIRateLimitPerHour {
-		return nil, ErrAIRateLimited
 	}
 	return d.LLM, nil
 }
 
-// RecordAI logs one LLM call (no content) for cost review and rate limiting.
+// reserveAI counts the hourly budget and stores a pending usage row in one transaction
+// (the family row is locked), so concurrent requests cannot exceed the limit. RecordAI
+// completes the reservation; unfinished reservations keep counting for an hour.
+func (d *Deps) reserveAI(scope services.AccessScope) error {
+	tx, err := d.DB.Beginx()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var locked int64
+	if err := tx.Get(&locked, `SELECT id FROM families WHERE id = ? FOR UPDATE`, scope.FamilyID); err != nil {
+		return err
+	}
+	var n int
+	if err := tx.Get(&n, `SELECT COUNT(*) FROM llm_usage WHERE family_id = ? AND created_at > ?`, scope.FamilyID, time.Now().UTC().Add(-time.Hour)); err != nil {
+		return err
+	}
+	if n >= AIRateLimitPerHour {
+		return ErrAIRateLimited
+	}
+	if _, err := tx.Exec(`INSERT INTO llm_usage (family_id, user_id, purpose, success, created_at) VALUES (?, ?, 'pending', FALSE, UTC_TIMESTAMP())`,
+		scope.FamilyID, scope.UserID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// RecordAI completes the newest pending reservation of the user with the call result
+// (no content is stored), or adds a row when there is none.
 func (d *Deps) RecordAI(scope services.AccessScope, purpose string, usage llm.Usage, callErr error) {
+	res, err := d.DB.Exec(`UPDATE llm_usage SET purpose = ?, input_tokens = ?, output_tokens = ?, success = ?
+		WHERE family_id = ? AND user_id = ? AND purpose = 'pending' ORDER BY id DESC LIMIT 1`,
+		purpose, usage.InputTokens, usage.OutputTokens, callErr == nil, scope.FamilyID, scope.UserID)
+	if err == nil {
+		if n, _ := res.RowsAffected(); n > 0 {
+			return
+		}
+	}
 	_, _ = d.DB.Exec(`INSERT INTO llm_usage (family_id, user_id, purpose, input_tokens, output_tokens, success, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())`, scope.FamilyID, scope.UserID, purpose, usage.InputTokens, usage.OutputTokens, callErr == nil)
 }

@@ -320,7 +320,7 @@ func (s *Service) Update(scope services.AccessScope, id int64, in Input) (*Hando
 		}
 	case in.AddToCalendar && h.EventID != nil:
 		if _, err := tx.Exec(`UPDATE events SET title = ?, location = ?, starts_at = ?, ends_at = ?, updated_by_user_id = ?, updated_at = UTC_TIMESTAMP()
-			WHERE id = ? AND family_id = ?`, s.eventTitle(scope, in.PersonID), v.location, v.scheduledAt, v.scheduledAt.Add(30*time.Minute),
+			WHERE id = ? AND family_id = ?`, s.eventTitle(tx, scope, in.PersonID), v.location, v.scheduledAt, v.scheduledAt.Add(30*time.Minute),
 			scope.UserID, *h.EventID, scope.FamilyID); err != nil {
 			return nil, err
 		}
@@ -413,11 +413,12 @@ func replaceItems(tx *sqlx.Tx, handoverID int64, items []ItemInput) error {
 	return err
 }
 
-func (s *Service) eventTitle(scope services.AccessScope, personID *int64) string {
+// eventTitle reads through q (the open transaction) so it never needs a second connection.
+func (s *Service) eventTitle(q sqlx.Queryer, scope services.AccessScope, personID *int64) string {
 	title := msg(scope.Locale, "event_title")
 	if personID != nil {
 		var name string
-		if err := s.DB.Get(&name, `SELECT name FROM persons WHERE id = ? AND family_id = ?`, *personID, scope.FamilyID); err == nil {
+		if err := sqlx.Get(q, &name, `SELECT name FROM persons WHERE id = ? AND family_id = ?`, *personID, scope.FamilyID); err == nil {
 			title += " " + name
 		}
 	}
@@ -428,7 +429,7 @@ func (s *Service) createEvent(tx *sqlx.Tx, scope services.AccessScope, handoverI
 	res, err := tx.Exec(`INSERT INTO events (family_id, title, location, starts_at, ends_at, all_day, visibility, source, source_ref,
 			created_by_user_id, updated_by_user_id, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, FALSE, 'family', 'handover', ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())`,
-		scope.FamilyID, s.eventTitle(scope, personID), v.location, v.scheduledAt, v.scheduledAt.Add(30*time.Minute),
+		scope.FamilyID, s.eventTitle(tx, scope, personID), v.location, v.scheduledAt, v.scheduledAt.Add(30*time.Minute),
 		fmt.Sprintf("handover:%d", handoverID), scope.UserID, scope.UserID)
 	if err != nil {
 		return err

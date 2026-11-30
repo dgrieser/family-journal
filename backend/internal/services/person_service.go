@@ -23,6 +23,9 @@ func (s *Service) CreatePerson(scope AccessScope, name string, description *stri
 	if err := scope.Require(CapJournalWrite); err != nil {
 		return nil, err
 	}
+	if isChild && !scope.Can(CapChildWrite) {
+		return nil, ErrPermission
+	}
 	person := &models.Person{FamilyID: scope.FamilyID, Name: name, Description: description, IsChild: isChild, CreatedBy: scope.UserID}
 	if err := s.Persons.CreatePerson(person); err != nil {
 		return nil, err
@@ -34,12 +37,28 @@ func (s *Service) UpdatePerson(scope AccessScope, person *models.Person) error {
 	if err := scope.Require(CapJournalWrite); err != nil {
 		return err
 	}
+	// Children own vault data: changing them or the child flag needs child.write.
+	existing, err := s.Persons.GetPerson(person.ID, scope.FamilyID)
+	if err != nil {
+		return err
+	}
+	if (existing.IsChild || person.IsChild) && !scope.Can(CapChildWrite) {
+		return ErrPermission
+	}
 	return s.Persons.UpdatePerson(person, scope.FamilyID, scope.OwnerFilter())
 }
 
 func (s *Service) DeletePerson(scope AccessScope, personID int64) error {
 	if err := scope.Require(CapJournalWrite); err != nil {
 		return err
+	}
+	// Deleting a child cascades to its vault data, so it needs child.write.
+	existing, err := s.Persons.GetPerson(personID, scope.FamilyID)
+	if err != nil {
+		return err
+	}
+	if existing.IsChild && !scope.Can(CapChildWrite) {
+		return ErrPermission
 	}
 	return s.Persons.DeletePerson(personID, scope.FamilyID, scope.OwnerFilter())
 }
