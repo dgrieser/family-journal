@@ -127,6 +127,7 @@ func dayDiff(a, b time.Time) int {
 // occurrenceEnd returns the end of an occurrence starting at start. All-day events keep
 // their number of days (a day can have 23 or 25 hours); timed events keep their duration.
 func occurrenceEnd(ev *Event, start time.Time, loc *time.Location) time.Time {
+	loc = ev.zone(loc)
 	if ev.AllDay {
 		days := dayDiff(ev.StartsAt.In(loc), ev.EndsAt.In(loc))
 		s := start.In(loc)
@@ -159,6 +160,7 @@ func excKey(t time.Time) int64 { return t.UTC().Unix() }
 // expandEvent returns the occurrences of ev that overlap [from, to), with exceptions
 // applied, sorted by start.
 func expandEvent(ev *Event, excs []Exception, from, to time.Time, loc *time.Location) ([]occurrence, error) {
+	loc = ev.zone(loc)
 	if !ev.IsSeries() {
 		if overlaps(ev.StartsAt, ev.EndsAt, from, to) {
 			return []occurrence{{Original: ev.StartsAt.UTC(), Start: ev.StartsAt.UTC(), End: ev.EndsAt.UTC()}}, nil
@@ -230,6 +232,7 @@ func isRuleOccurrence(rule *rrule.RRule, t time.Time) bool {
 
 // isOccurrence reports whether t is the original start of an occurrence of ev.
 func isOccurrence(ev *Event, t time.Time, loc *time.Location) bool {
+	loc = ev.zone(loc)
 	if !ev.IsSeries() {
 		return t.Equal(ev.StartsAt)
 	}
@@ -242,6 +245,7 @@ func isOccurrence(ev *Event, t time.Time, loc *time.Location) bool {
 
 // nextOccurrence returns the first occurrence start of ev at or after t (zero if none).
 func nextOccurrence(ev *Event, t time.Time, loc *time.Location) time.Time {
+	loc = ev.zone(loc)
 	if !ev.IsSeries() {
 		return ev.StartsAt
 	}
@@ -258,26 +262,12 @@ func nextOccurrence(ev *Event, t time.Time, loc *time.Location) time.Time {
 
 // countBefore returns the number of occurrences of ev before t.
 func countBefore(ev *Event, t time.Time, loc *time.Location) int {
+	loc = ev.zone(loc)
 	rule, err := parseRule(*ev.RRule, ev.StartsAt.In(loc))
 	if err != nil {
 		return 0
 	}
 	return len(rule.Between(ev.StartsAt.Add(-time.Second), t, false))
-}
-
-// hasOccurrenceIn reports whether a series has an occurrence overlapping [from, to)
-// (exceptions ignored). Used for ICS exports, which carry the rule itself.
-func hasOccurrenceIn(ev *Event, from, to time.Time, loc *time.Location) bool {
-	if !ev.IsSeries() {
-		return overlaps(ev.StartsAt, ev.EndsAt, from, to)
-	}
-	rule, err := parseRule(*ev.RRule, ev.StartsAt.In(loc))
-	if err != nil {
-		return false
-	}
-	span := ev.EndsAt.Sub(ev.StartsAt) + 2*time.Hour
-	n := rule.After(from.Add(-span), true)
-	return !n.IsZero() && n.Before(to)
 }
 
 // shiftLocal moves t by the same calendar-day and wall-clock change that turned

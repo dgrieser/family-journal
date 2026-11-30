@@ -430,8 +430,8 @@ func (s *Service) storeExternal(calID, familyID, owner int64, color *string, vis
 			if id, ok := byRef[ref]; ok && !keep[id] {
 				d := ev.Data
 				if _, err := tx.Exec(`UPDATE events SET title = ?, description = ?, location = ?, starts_at = ?, ends_at = ?, all_day = ?, rrule = ?,
-						color = ?, visibility = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?`,
-					d.Title, d.Description, d.Location, d.Start.UTC(), d.End.UTC(), d.AllDay, d.RRule, d.Color, d.Visibility, id); err != nil {
+						rrule_tz = ?, color = ?, visibility = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?`,
+					d.Title, d.Description, d.Location, d.Start.UTC(), d.End.UTC(), d.AllDay, d.RRule, seriesZone(&d), d.Color, d.Visibility, id); err != nil {
 					return err
 				}
 				if _, err := tx.Exec(`DELETE FROM event_exceptions WHERE event_id = ?`, id); err != nil {

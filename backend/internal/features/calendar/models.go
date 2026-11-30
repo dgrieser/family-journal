@@ -1,6 +1,7 @@
 package calendar
 
 import (
+	"sync"
 	"time"
 
 	"familyjournal/backend/internal/files"
@@ -32,6 +33,7 @@ type Event struct {
 	EndsAt             time.Time `db:"ends_at"`
 	AllDay             bool      `db:"all_day"`
 	RRule              *string   `db:"rrule"`
+	RRuleTZ            *string   `db:"rrule_tz"`
 	Category           *string   `db:"category"`
 	Color              *string   `db:"color"`
 	Visibility         string    `db:"visibility"`
@@ -45,8 +47,36 @@ type Event struct {
 }
 
 const eventColumns = `e.id, e.family_id, e.title, e.description, e.location, e.contact_id, e.starts_at, e.ends_at, e.all_day,
-	e.rrule, e.category, e.color, e.visibility, e.source, e.source_ref, e.external_calendar_id,
+	e.rrule, e.rrule_tz, e.category, e.color, e.visibility, e.source, e.source_ref, e.external_calendar_id,
 	e.created_by_user_id, e.updated_by_user_id, e.created_at, e.updated_at`
+
+// zone returns the timezone in which the series repeats: its own zone (imported series
+// keep the zone of their source) or else the family timezone. All-day events always use
+// the family timezone.
+func (e *Event) zone(family *time.Location) *time.Location {
+	if e.AllDay || e.RRuleTZ == nil || *e.RRuleTZ == "" {
+		return family
+	}
+	if loc := loadZone(*e.RRuleTZ); loc != nil {
+		return loc
+	}
+	return family
+}
+
+var zoneCache sync.Map // name -> *time.Location
+
+// loadZone loads and caches an IANA timezone (nil if unknown).
+func loadZone(name string) *time.Location {
+	if v, ok := zoneCache.Load(name); ok {
+		return v.(*time.Location)
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return nil
+	}
+	zoneCache.Store(name, loc)
+	return loc
+}
 
 // IsSeries reports whether the event repeats.
 func (e *Event) IsSeries() bool { return e.RRule != nil && *e.RRule != "" }

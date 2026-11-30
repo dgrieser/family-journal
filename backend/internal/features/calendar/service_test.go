@@ -30,7 +30,7 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	db := testdb.NewFor(t, "020_calendar.sql")
+	db := testdb.NewFor(t, "020_calendar.sql", "021_calendar_tz.sql")
 	svc := &Service{
 		DB:      db,
 		Files:   &files.Service{DB: db, Dir: t.TempDir(), MaxBytes: 1 << 20, AllowedTypes: []string{"application/pdf", "text/plain"}},

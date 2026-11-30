@@ -133,12 +133,14 @@ type eventData struct {
 	Start, End  time.Time
 	AllDay      bool
 	RRule       *string
-	Category    *string
-	Color       *string
-	Visibility  string
-	PersonIDs   []int64
-	UserIDs     []int64
-	Reminders   []int
+	// RRuleTZ is the zone of an imported series when it differs from the family timezone.
+	RRuleTZ    *string
+	Category   *string
+	Color      *string
+	Visibility string
+	PersonIDs  []int64
+	UserIDs    []int64
+	Reminders  []int
 }
 
 func trimPtr(p *string, max int) *string {

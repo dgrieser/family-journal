@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -23,8 +24,8 @@ const (
 
 func eventUID(id int64) string { return fmt.Sprintf("event-%d@family-journal", id) }
 
-// buildICS renders events as an iCalendar file. Series keep their RRULE (in the family
-// timezone, with a VTIMEZONE); cancelled occurrences become EXDATE and changed
+// buildICS renders events as an iCalendar file. Series keep their RRULE (in the zone they
+// repeat in, with a VTIMEZONE); cancelled occurrences become EXDATE and changed
 // occurrences become separate VEVENTs with RECURRENCE-ID.
 func buildICS(name string, events []Event, excs map[int64][]Exception, loc *time.Location, now time.Time) string {
 	cal := ics.NewCalendar()
@@ -33,22 +34,32 @@ func buildICS(name string, events []Event, excs map[int64][]Exception, loc *time
 	cal.SetXWRCalName(name)
 	cal.SetXWRTimezone(loc.String())
 	cal.SetRefreshInterval("PT1H")
-	useTZ := loc != time.UTC && loc.String() != "UTC"
-	minYear := 0
+	// One VTIMEZONE per zone that a timed series repeats in (family or source zone).
+	minYear := map[string]int{}
+	zones := map[string]*time.Location{}
 	for i := range events {
 		ev := &events[i]
-		if ev.IsSeries() && !ev.AllDay && useTZ {
-			if y := ev.StartsAt.In(loc).Year(); minYear == 0 || y < minYear {
-				minYear = y
+		z := ev.zone(loc)
+		if ev.IsSeries() && !ev.AllDay && !isUTC(z) {
+			if y := ev.StartsAt.In(z).Year(); minYear[z.String()] == 0 || y < minYear[z.String()] {
+				minYear[z.String()] = y
+				zones[z.String()] = z
 			}
 		}
 	}
-	if minYear > 0 {
-		cal.AddVTimezone(buildVTimezone(loc, minYear, now.Year()+10))
+	names := make([]string, 0, len(zones))
+	for n := range zones {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		cal.AddVTimezone(buildVTimezone(zones[n], minYear[n], now.Year()+10))
 	}
 	for i := range events {
 		ev := &events[i]
 		series := ev.IsSeries()
+		z := ev.zone(loc)
+		useTZ := !isUTC(z)
 		ve := cal.AddEvent(eventUID(ev.ID))
 		ve.SetDtStampTime(ev.UpdatedAt)
 		ve.SetCreatedTime(ev.CreatedAt)
@@ -60,19 +71,19 @@ func buildICS(name string, events []Event, excs map[int64][]Exception, loc *time
 		if ev.Visibility == "private" {
 			ve.SetClass(ics.ClassificationPrivate)
 		}
-		setTimes(&ve.ComponentBase, ev.StartsAt, ev.EndsAt, ev.AllDay, series && useTZ, loc)
+		setTimes(&ve.ComponentBase, ev.StartsAt, ev.EndsAt, ev.AllDay, series && useTZ, z)
 		if !series {
 			continue
 		}
-		ve.AddRrule(exportRule(*ev.RRule, ev.AllDay, loc))
+		ve.AddRrule(exportRule(*ev.RRule, ev.AllDay, z))
 		for _, exc := range excs[ev.ID] {
 			if exc.Cancelled {
-				ve.AddExdate(timeValue(exc.OriginalStart, ev.AllDay, useTZ, loc), paramsOf(ev.AllDay, useTZ, loc)...)
+				ve.AddExdate(timeValue(exc.OriginalStart, ev.AllDay, useTZ, z), paramsOf(ev.AllDay, useTZ, z)...)
 				continue
 			}
 			ov := cal.AddEvent(eventUID(ev.ID))
 			ov.SetDtStampTime(ev.UpdatedAt)
-			ov.SetProperty(ics.ComponentPropertyRecurrenceId, timeValue(exc.OriginalStart, ev.AllDay, useTZ, loc), paramsOf(ev.AllDay, useTZ, loc)...)
+			ov.SetProperty(ics.ComponentPropertyRecurrenceId, timeValue(exc.OriginalStart, ev.AllDay, useTZ, z), paramsOf(ev.AllDay, useTZ, z)...)
 			title, desc, place := ev.Title, ev.Description, ev.Location
 			if exc.Title != nil {
 				title = *exc.Title
@@ -91,11 +102,13 @@ func buildICS(name string, events []Event, excs map[int64][]Exception, loc *time
 			if exc.EndsAt != nil {
 				end = *exc.EndsAt
 			}
-			setTimes(&ov.ComponentBase, start, end, ev.AllDay, useTZ, loc)
+			setTimes(&ov.ComponentBase, start, end, ev.AllDay, useTZ, z)
 		}
 	}
 	return cal.Serialize()
 }
+
+func isUTC(loc *time.Location) bool { return loc == time.UTC || loc.String() == "UTC" }
 
 func setText(ve *ics.VEvent, title string, desc, place *string) {
 	ve.SetSummary(title)
@@ -354,8 +367,20 @@ func readEventData(cb *ics.ComponentBase, loc *time.Location) (*eventData, error
 		d.Visibility = "private"
 	}
 	if rr := propValue(cb, ics.ComponentPropertyRrule); rr != "" {
-		if norm, err := normalizeRRule(rr, start, loc); err == nil {
+		// A timed series repeats in the zone of its DTSTART (UTC or TZID); floating
+		// times and all-day series repeat in the family timezone.
+		ruleLoc := loc
+		if !allDay {
+			if z := sourceZone(sp.Value, sp.ICalParameters); z != nil && z.String() != loc.String() {
+				ruleLoc = z
+				name := z.String()
+				d.RRuleTZ = &name
+			}
+		}
+		if norm, err := normalizeRRule(rr, start, ruleLoc); err == nil {
 			d.RRule = &norm
+		} else {
+			d.RRuleTZ = nil
 		}
 	}
 	return d, nil
@@ -380,16 +405,33 @@ func parseICSTime(v string, params map[string][]string, loc *time.Location) (tim
 		return t.UTC(), false, err
 	}
 	tl := loc
-	if tz, ok := params[string(ics.ParameterTzid)]; ok && len(tz) > 0 {
-		name := strings.Trim(tz[0], `"`)
-		if l, err := time.LoadLocation(name); err == nil {
-			tl = l
-		} else if l := ics.WindowsTimezoneToIANA(name); l != nil {
-			tl = l
-		}
+	if l := tzidZone(params); l != nil {
+		tl = l
 	}
 	t, err := time.ParseInLocation(icsLocal, v, tl)
 	return t.UTC(), false, err
+}
+
+// tzidZone resolves the TZID parameter (IANA or Windows name); nil if absent or unknown.
+func tzidZone(params map[string][]string) *time.Location {
+	tz, ok := params[string(ics.ParameterTzid)]
+	if !ok || len(tz) == 0 {
+		return nil
+	}
+	name := strings.Trim(tz[0], `"`)
+	if l := loadZone(name); l != nil {
+		return l
+	}
+	return ics.WindowsTimezoneToIANA(name)
+}
+
+// sourceZone returns the zone a DATE-TIME value is defined in: UTC for "Z" values, the
+// TZID zone, or nil for floating times.
+func sourceZone(v string, params map[string][]string) *time.Location {
+	if strings.HasSuffix(strings.TrimSpace(v), "Z") {
+		return time.UTC
+	}
+	return tzidZone(params)
 }
 
 var durationPattern = regexp.MustCompile(`^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$`)

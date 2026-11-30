@@ -275,10 +275,10 @@ func (s *Service) Get(scope services.AccessScope, id int64) (*EventDetail, error
 // insertEvent stores a new event with participants. createdBy keeps the owner when a
 // series is split.
 func insertEvent(tx *sqlx.Tx, familyID int64, d *eventData, source string, sourceRef *string, createdBy *int64, updatedBy int64) (int64, error) {
-	res, err := tx.Exec(`INSERT INTO events (family_id, title, description, location, starts_at, ends_at, all_day, rrule, category, color,
+	res, err := tx.Exec(`INSERT INTO events (family_id, title, description, location, starts_at, ends_at, all_day, rrule, rrule_tz, category, color,
 			visibility, source, source_ref, created_by_user_id, updated_by_user_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())`,
-		familyID, d.Title, d.Description, d.Location, d.Start.UTC(), d.End.UTC(), d.AllDay, d.RRule, d.Category, d.Color,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())`,
+		familyID, d.Title, d.Description, d.Location, d.Start.UTC(), d.End.UTC(), d.AllDay, d.RRule, seriesZone(d), d.Category, d.Color,
 		d.Visibility, source, sourceRef, createdBy, updatedBy)
 	if err != nil {
 		return 0, err
@@ -288,6 +288,14 @@ func insertEvent(tx *sqlx.Tx, familyID int64, d *eventData, source string, sourc
 		return 0, err
 	}
 	return id, replaceParticipants(tx, id, d)
+}
+
+// seriesZone is the rrule_tz value to store: only timed series keep their own zone.
+func seriesZone(d *eventData) *string {
+	if d.RRule == nil || d.AllDay {
+		return nil
+	}
+	return d.RRuleTZ
 }
 
 func replaceParticipants(tx *sqlx.Tx, eventID int64, d *eventData) error {
@@ -432,7 +440,12 @@ func (s *Service) Update(scope services.AccessScope, id int64, in EventInput) (*
 }
 
 func (s *Service) updateAll(scope services.AccessScope, ev *Event, d *eventData, occ time.Time, hasOcc bool) error {
-	loc := scope.Location()
+	// The series keeps the zone it repeats in (imported series may use their own).
+	d.RRuleTZ = ev.RRuleTZ
+	loc := ev.zone(scope.Location())
+	if d.AllDay {
+		loc = scope.Location()
+	}
 	start, end := d.Start, d.End
 	shifted := false
 	if ev.IsSeries() && d.RRule != nil && hasOcc && !occ.Equal(ev.StartsAt) {
@@ -455,9 +468,9 @@ func (s *Service) updateAll(scope services.AccessScope, ev *Event, d *eventData,
 	}
 	return s.inTx(func(tx *sqlx.Tx) error {
 		if _, err := tx.Exec(`UPDATE events SET title = ?, description = ?, location = ?, starts_at = ?, ends_at = ?, all_day = ?, rrule = ?,
-				category = ?, color = ?, visibility = ?, updated_by_user_id = ?, updated_at = UTC_TIMESTAMP()
+				rrule_tz = ?, category = ?, color = ?, visibility = ?, updated_by_user_id = ?, updated_at = UTC_TIMESTAMP()
 			WHERE id = ? AND family_id = ?`,
-			d.Title, d.Description, d.Location, start.UTC(), end.UTC(), d.AllDay, d.RRule, d.Category, d.Color, d.Visibility,
+			d.Title, d.Description, d.Location, start.UTC(), end.UTC(), d.AllDay, d.RRule, seriesZone(d), d.Category, d.Color, d.Visibility,
 			scope.UserID, ev.ID, scope.FamilyID); err != nil {
 			return err
 		}
@@ -492,7 +505,7 @@ func fixExceptions(tx *sqlx.Tx, old *Event, newStart time.Time, d *eventData, sh
 	if len(excs) == 0 {
 		return nil
 	}
-	updated := Event{ID: old.ID, StartsAt: newStart, EndsAt: newStart.Add(d.End.Sub(d.Start)), AllDay: d.AllDay, RRule: d.RRule}
+	updated := Event{ID: old.ID, StartsAt: newStart, EndsAt: newStart.Add(d.End.Sub(d.Start)), AllDay: d.AllDay, RRule: d.RRule, RRuleTZ: seriesZone(d)}
 	// Two phases: move kept keys to unique temporary values first, so shifting adjacent
 	// exceptions never collides with the unique (event_id, original_start) key.
 	type move struct {
@@ -641,6 +654,7 @@ func copyReminders(tx *sqlx.Tx, fromID, toID, exceptUser int64) error {
 // updateFollowing ends the series before occ and starts a new series with the changes.
 func (s *Service) updateFollowing(scope services.AccessScope, ev *Event, d *eventData, occ time.Time) (int64, error) {
 	loc := scope.Location()
+	d.RRuleTZ = ev.RRuleTZ
 	truncated, err := setUntil(*ev.RRule, occ.Add(-time.Second))
 	if err != nil {
 		return 0, err
@@ -664,10 +678,10 @@ func (s *Service) updateFollowing(scope services.AccessScope, ev *Event, d *even
 			truncated, scope.UserID, ev.ID, scope.FamilyID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM event_exceptions WHERE event_id = ? AND original_start >= ?`, ev.ID, occ.UTC()); err != nil {
+		if newID, err = insertEvent(tx, scope.FamilyID, d, SourceManual, nil, ev.CreatedBy, scope.UserID); err != nil {
 			return err
 		}
-		if newID, err = insertEvent(tx, scope.FamilyID, d, SourceManual, nil, ev.CreatedBy, scope.UserID); err != nil {
+		if err := carryExceptions(tx, ev, newID, d, occ, loc); err != nil {
 			return err
 		}
 		if err := copyReminders(tx, ev.ID, newID, scope.UserID); err != nil {
@@ -676,6 +690,38 @@ func (s *Service) updateFollowing(scope services.AccessScope, ev *Event, d *even
 		return replaceReminders(tx, newID, scope.UserID, d.Reminders)
 	})
 	return newID, err
+}
+
+// carryExceptions moves the exceptions after occ from the truncated series to the new
+// series that starts at d.Start. Keys follow a moved start like a series shift; the
+// exception of occ itself (replaced by the edit) and exceptions that are no longer
+// occurrences of the new rule are dropped.
+func carryExceptions(tx *sqlx.Tx, old *Event, newID int64, d *eventData, occ time.Time, family *time.Location) error {
+	var excs []Exception
+	if err := tx.Select(&excs, `SELECT id, event_id, original_start, cancelled, title, description, location, starts_at, ends_at
+		FROM event_exceptions WHERE event_id = ? AND original_start >= ?`, old.ID, occ.UTC()); err != nil {
+		return err
+	}
+	next := Event{ID: newID, StartsAt: d.Start, EndsAt: d.End, AllDay: d.AllDay, RRule: d.RRule, RRuleTZ: seriesZone(d)}
+	zone := old.zone(family)
+	for _, exc := range excs {
+		key := exc.OriginalStart
+		if !d.Start.Equal(occ) {
+			key = shiftLocal(key, occ, d.Start, zone)
+		}
+		if d.RRule == nil || exc.OriginalStart.Equal(occ) || !isOccurrence(&next, key, family) {
+			if _, err := tx.Exec(`DELETE FROM event_exceptions WHERE id = ?`, exc.ID); err != nil {
+				return err
+			}
+			continue
+		}
+		// The new series has no exceptions yet and the shift keeps keys distinct, so
+		// moving one row at a time cannot collide with the unique key.
+		if _, err := tx.Exec(`UPDATE event_exceptions SET event_id = ?, original_start = ? WHERE id = ?`, newID, key.UTC(), exc.ID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Delete removes an event, one occurrence (this) or an occurrence and all later ones (following).

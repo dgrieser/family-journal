@@ -46,13 +46,8 @@ func (s *Service) exportEvents(scope services.AccessScope, from, to time.Time, f
 		return "", err
 	}
 	loc := scope.Location()
-	kept := events[:0]
 	var seriesIDs []int64
 	for _, ev := range events {
-		if !hasOccurrenceIn(&ev, from, to, loc) {
-			continue
-		}
-		kept = append(kept, ev)
 		if ev.IsSeries() {
 			seriesIDs = append(seriesIDs, ev.ID)
 		}
@@ -60,6 +55,18 @@ func (s *Service) exportEvents(scope services.AccessScope, from, to time.Time, f
 	excs, err := s.exceptionsFor(seriesIDs)
 	if err != nil {
 		return "", err
+	}
+	// Keep events with an occurrence in the window, including occurrences that an
+	// exception moved into it.
+	kept := events[:0]
+	for _, ev := range events {
+		occs, err := expandEvent(&ev, excs[ev.ID], from, to, loc)
+		if err != nil {
+			return "", err
+		}
+		if len(occs) > 0 {
+			kept = append(kept, ev)
+		}
 	}
 	return buildICS(name, kept, excs, loc, s.now()), nil
 }
@@ -237,10 +244,10 @@ func (s *Service) FeedICS(token string) (string, error) {
 // insertImported stores imported events with their exceptions.
 func insertImported(tx *sqlx.Tx, familyID int64, ev importedEvent, source string, sourceRef *string, externalID *int64, owner int64) (int64, error) {
 	d := ev.Data
-	res, err := tx.Exec(`INSERT INTO events (family_id, title, description, location, starts_at, ends_at, all_day, rrule, category, color,
+	res, err := tx.Exec(`INSERT INTO events (family_id, title, description, location, starts_at, ends_at, all_day, rrule, rrule_tz, category, color,
 			visibility, source, source_ref, external_calendar_id, created_by_user_id, updated_by_user_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())`,
-		familyID, d.Title, d.Description, d.Location, d.Start.UTC(), d.End.UTC(), d.AllDay, d.RRule, d.Category, d.Color,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())`,
+		familyID, d.Title, d.Description, d.Location, d.Start.UTC(), d.End.UTC(), d.AllDay, d.RRule, seriesZone(&d), d.Category, d.Color,
 		d.Visibility, source, sourceRef, externalID, owner, owner)
 	if err != nil {
 		return 0, err
