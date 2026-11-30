@@ -261,6 +261,15 @@ func parseICS(data []byte, loc *time.Location) ([]importedEvent, int, error) {
 				skipped++
 				continue
 			}
+			// An empty DESCRIPTION/LOCATION in an override clears the series value; keep
+			// it as "" so it does not inherit from the master again.
+			empty := ""
+			if p := ve.GetProperty(ics.ComponentPropertyDescription); p != nil && strings.TrimSpace(p.Value) == "" {
+				d.Description = &empty
+			}
+			if p := ve.GetProperty(ics.ComponentPropertyLocation); p != nil && strings.TrimSpace(p.Value) == "" {
+				d.Location = &empty
+			}
 			overrides = append(overrides, override{uid: uid, original: orig, data: *d})
 			continue
 		}
