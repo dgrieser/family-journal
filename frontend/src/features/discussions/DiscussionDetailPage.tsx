@@ -289,7 +289,9 @@ const ParticipantsModal = ({ discussion, onClose, onDone }: { discussion: Discus
   const save = async () => {
     setSaving(true);
     try {
-      const res = await api.put<DiscussionDetail>(`/discussions/${discussion.id}/participants`, { user_ids: chosen });
+      // Former or ineligible members have no checkbox; never submit them.
+      const eligible = new Set((members.data ?? []).map((m) => m.user_id));
+      const res = await api.put<DiscussionDetail>(`/discussions/${discussion.id}/participants`, { user_ids: chosen.filter((id) => eligible.has(id)) });
       onDone(res.status === 204 ? null : res.data);
     } catch (err) {
       setError(extractError(err, tc('error')));

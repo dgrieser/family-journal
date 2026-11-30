@@ -543,7 +543,7 @@ func (s *Service) SetParticipants(scope services.AccessScope, id int64, userIDs 
 	ids := uniqueIDs(userIDs)
 	if d.CreatedBy != nil && !slices.Contains(ids, *d.CreatedBy) {
 		var active int
-		if err := s.DB.Get(&active, `SELECT COUNT(*) FROM family_members WHERE family_id = ? AND user_id = ? AND role <> 'viewer'`, scope.FamilyID, *d.CreatedBy); err != nil {
+		if err := s.DB.Get(&active, `SELECT COUNT(*) FROM family_members fm JOIN users u ON u.id = fm.user_id WHERE fm.family_id = ? AND fm.user_id = ? AND fm.role <> 'viewer' AND u.active = TRUE`, scope.FamilyID, *d.CreatedBy); err != nil {
 			return nil, err
 		}
 		if active > 0 {

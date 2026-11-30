@@ -86,6 +86,7 @@ export const Persons = () => {
       await api.delete(`/persons/${confirmId}`);
       setError(null);
       reloadPersons();
+      void reloadChildren();
     } catch (err) {
       setError(extractError(err, t('delete_error')));
     }
