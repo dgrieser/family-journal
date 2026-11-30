@@ -181,7 +181,7 @@ export const Hashtags = () => {
                       })}
                     </td>
                     <td className="px-5 py-3.5 text-right">
-                      {(user?.id === h.created_by_user_id || user?.role === 'admin') && (
+                      {user?.capabilities.includes('journal.write') && (user?.member_role === 'owner' || user?.member_role === 'parent' || user?.id === h.created_by_user_id) && (
                         <div className="flex justify-end gap-1">
                           <button
                             onClick={() => handleEdit(h)}

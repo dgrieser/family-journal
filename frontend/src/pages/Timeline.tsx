@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import api from '../api';
+import { ExportButtons } from '../components/ExportButtons';
 import { searchPersons } from '../persons';
 import { PostForm } from '../components/PostForm';
 import { PostCard } from '../components/PostCard';
@@ -180,10 +181,26 @@ export const Timeline = () => {
     { key: 'custom', label: t('timespan_custom') },
   ];
 
+  const exportParams: Record<string, string> = {
+    search: debouncedSearch,
+    hashtags: selectedHashtags.join(','),
+    persons: selectedPersons.join(','),
+    signature: 'true',
+  };
+  if (viewMode === 'day') {
+    exportParams.startDate = date;
+    exportParams.endDate = date;
+  } else {
+    const range = getDateRange(timespan, customStart, customEnd);
+    if (range.startDate) exportParams.startDate = range.startDate;
+    if (range.endDate) exportParams.endDate = range.endDate;
+  }
+
   return (
     <div>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
       {/* Mode toggle */}
-      <div className="mb-4 flex gap-1 p-1 bg-stone-100 rounded-lg w-fit">
+      <div className="flex gap-1 p-1 bg-stone-100 rounded-lg w-fit">
         <button
           onClick={() => switchMode('day')}
           className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md font-medium transition-colors ${
@@ -206,6 +223,10 @@ export const Timeline = () => {
           <Search size={14} />
           {t('view_search')}
         </button>
+      </div>
+      <div className="flex gap-2" title={t('journal_export_hint')}>
+        <ExportButtons pdfPath="/journal/export.pdf" csvPath="/journal/export.csv" params={exportParams} />
+      </div>
       </div>
 
       {/* Controls */}

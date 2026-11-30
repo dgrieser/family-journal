@@ -1,9 +1,10 @@
 import { useState, type FormEvent } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import axios from 'axios';
 import api from '../api';
 import { APP_ROUTES, API_ROUTES } from '../constants/routes';
+import { useAuthStore } from '../store';
 
 export const Register = () => {
   const [email, setEmail] = useState('');
@@ -11,11 +12,20 @@ export const Register = () => {
   const [error, setError] = useState('');
   const navigate = useNavigate();
   const { t } = useTranslation();
+  const [params] = useSearchParams();
+  const inviteToken = params.get('invite') || '';
+  const refresh = useAuthStore((s) => s.refresh);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      await api.post(API_ROUTES.AUTH_REGISTER, { email, password });
+      const res = await api.post(API_ROUTES.AUTH_REGISTER, { email, password, inviteToken });
+      if (res.data?.is_active) {
+        // Invited users are logged in at once.
+        await refresh();
+        navigate(APP_ROUTES.ROOT);
+        return;
+      }
       navigate(APP_ROUTES.AUTH_LOGIN, { state: { registrationSuccess: true } });
     } catch (err: unknown) {
       if (axios.isAxiosError(err)) {
