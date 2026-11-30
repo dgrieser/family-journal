@@ -44,21 +44,35 @@ func (s *Service) ParseMentions(text string) []string {
 }
 
 func (s *Service) CreateOrUpdatePost(scope AccessScope, post *models.Post) error {
+	if err := scope.Require(CapJournalWrite); err != nil {
+		return err
+	}
 	ownerID := scope.UserID
 	if post.ID != 0 {
-		existing, err := s.Posts.GetPost(post.ID, scope.OwnerFilter())
+		existing, err := s.Posts.GetPost(post.ID, scope.FamilyID)
 		if err != nil {
 			return err
+		}
+		if !scope.CanEditOthers() && existing.UserID != scope.UserID {
+			return ErrPermission
 		}
 		ownerID = existing.UserID
 	}
 	tags := s.ParseHashtags(post.Text)
 	persons := s.ParseMentions(post.Text)
-	return s.Posts.SavePostWithRelations(ownerID, scope.OwnerFilter(), post, tags, persons)
+	if err := s.Posts.SavePostWithRelations(scope.FamilyID, ownerID, scope.OwnerFilter(), post, tags, persons); err != nil {
+		return err
+	}
+	saved, err := s.GetPost(scope, post.ID)
+	if err != nil {
+		return err
+	}
+	*post = *saved
+	return nil
 }
 
 func (s *Service) ListPosts(scope AccessScope, dateFilter DateFilter, hashtags, persons []string, search string, pagination PaginationParams) (PaginatedResponse[models.Post], error) {
-	posts, totalItems, err := s.Posts.ListPostsPaginated(nil, dateFilter, hashtags, persons, search, pagination.PageSize, pagination.Offset())
+	posts, totalItems, err := s.Posts.ListPostsPaginated(scope.FamilyID, dateFilter, hashtags, persons, search, pagination.PageSize, pagination.Offset())
 	if err != nil {
 		return PaginatedResponse[models.Post]{}, err
 	}
@@ -70,7 +84,7 @@ func (s *Service) ListPosts(scope AccessScope, dateFilter DateFilter, hashtags, 
 }
 
 func (s *Service) GetPost(scope AccessScope, postID int64) (*models.Post, error) {
-	post, err := s.Posts.GetPost(postID, nil)
+	post, err := s.Posts.GetPost(postID, scope.FamilyID)
 	if err != nil {
 		return nil, err
 	}
@@ -82,11 +96,23 @@ func (s *Service) GetPost(scope AccessScope, postID int64) (*models.Post, error)
 }
 
 func (s *Service) DeletePost(scope AccessScope, postID int64) error {
-	return s.Posts.DeletePost(postID, scope.OwnerFilter())
+	if err := scope.Require(CapJournalWrite); err != nil {
+		return err
+	}
+	return s.Posts.DeletePost(postID, scope.FamilyID, scope.OwnerFilter())
+}
+
+// ListAllPosts returns every post matching the filters (no paging), hydrated. Used by exports.
+func (s *Service) ListAllPosts(scope AccessScope, dateFilter DateFilter, hashtags, persons []string, search string, limit int) ([]models.Post, error) {
+	posts, err := s.Posts.ListPosts(scope.FamilyID, dateFilter, hashtags, persons, search, limit, 0)
+	if err != nil {
+		return nil, err
+	}
+	return s.hydratePosts(ensureSlice(posts))
 }
 
 func (s *Service) ListHashtags(scope AccessScope) ([]models.Hashtag, error) {
-	tags, err := s.Hashtags.ListHashtags(nil)
+	tags, err := s.Hashtags.ListHashtags(scope.FamilyID)
 	if err != nil {
 		return nil, err
 	}
@@ -124,4 +150,9 @@ func (s *Service) hydratePosts(posts []models.Post) ([]models.Post, error) {
 		posts[i].Attachments = ensureSlice(attachmentsByPost[posts[i].ID])
 	}
 	return posts, nil
+}
+
+// CanModifyPost reports whether the scope may change or delete the post.
+func (s *Service) CanModifyPost(scope AccessScope, post *models.Post) bool {
+	return scope.Can(CapJournalWrite) && (scope.CanEditOthers() || post.UserID == scope.UserID)
 }

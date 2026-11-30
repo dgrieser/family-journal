@@ -75,7 +75,7 @@ func newIntegratedTestApp(t *testing.T, origins []string) *fiber.App {
 	t.Helper()
 
 	repo := newFakeRepo()
-	service := services.New(repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
+	service := services.New(repo, repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
 	store := session.New(session.Config{
 		CookieHTTPOnly: true,
 		CookieSameSite: "Lax",
@@ -90,5 +90,5 @@ func newIntegratedTestApp(t *testing.T, origins []string) *fiber.App {
 		AllowedTypes:  []string{"image/jpeg", "image/png", "application/pdf"},
 	}
 
-	return appbuilder.New(cfg, service, store)
+	return appbuilder.New(cfg, service, store, nil)
 }

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"log"
+	"strings"
 
 	"familyjournal/backend/internal/email"
 	"familyjournal/backend/internal/models"
@@ -73,4 +74,23 @@ func (s *Service) UpdateUserActive(userID int64, active bool) (*models.User, err
 		}()
 	}
 	return s.Users.GetUserByID(userID)
+}
+
+// UpdatePreferences changes display name and UI language of the user.
+func (s *Service) UpdatePreferences(userID int64, displayName *string, locale string) error {
+	if locale != "de" && locale != "en" {
+		locale = "de"
+	}
+	if displayName != nil {
+		trimmed := strings.TrimSpace(*displayName)
+		if len(trimmed) > 120 {
+			trimmed = trimmed[:120]
+		}
+		if trimmed == "" {
+			displayName = nil
+		} else {
+			displayName = &trimmed
+		}
+	}
+	return s.Users.UpdateUserPreferences(userID, displayName, locale)
 }

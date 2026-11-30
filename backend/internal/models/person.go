@@ -15,6 +15,8 @@ type PersonCreator struct {
 
 type Person struct {
 	ID           int64          `db:"id" json:"id"`
+	FamilyID     int64          `db:"family_id" json:"family_id"`
+	IsChild      bool           `db:"is_child" json:"is_child"`
 	Name         string         `db:"name" json:"name"`
 	Description  *string        `db:"description" json:"description"`
 	CreatedBy    int64          `db:"created_by_user_id" json:"created_by_user_id"`

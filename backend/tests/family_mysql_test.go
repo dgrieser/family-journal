@@ -1,0 +1,169 @@
+package tests
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"familyjournal/backend/internal/email"
+	"familyjournal/backend/internal/models"
+	"familyjournal/backend/internal/repositories"
+	"familyjournal/backend/internal/services"
+	"familyjournal/backend/internal/testdb"
+)
+
+func newMySQLService(t *testing.T) (*services.Service, *repositories.Repository) {
+	t.Helper()
+	conn := testdb.NewFor(t)
+	repo := repositories.New(conn)
+	return services.New(repo, repo, repo, repo, repo, repo, repo, email.New(email.Config{})), repo
+}
+
+func activeUser(t *testing.T, svc *services.Service, repo *repositories.Repository, addr string) *models.User {
+	t.Helper()
+	u, err := svc.Register(addr, "secret1", "")
+	if err != nil {
+		t.Fatalf("register %s: %v", addr, err)
+	}
+	if err := repo.UpdateUserActive(u.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	u.IsActive = true
+	return u
+}
+
+func TestFamilyInviteFlowAndIsolation(t *testing.T) {
+	svc, repo := newMySQLService(t)
+	owner := activeUser(t, svc, repo, "owner@example.com")
+	ownerScope, err := svc.ResolveScope(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ownerScope.MemberRole != models.MemberOwner || ownerScope.FamilyID == 0 {
+		t.Fatalf("unexpected owner scope %+v", ownerScope)
+	}
+	tags, err := svc.ListAllHashtags(ownerScope)
+	if err != nil || len(tags) != len(models.DefaultHashtags) {
+		t.Fatalf("default tags = %d, err %v", len(tags), err)
+	}
+
+	// Invite a caregiver who registers with the token: active at once and in the family.
+	_, link, err := svc.CreateInvite(ownerScope, "grandma@example.com", models.MemberCaregiver, nil, "http://app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := link[len("http://app/invite/"):]
+	grandma, err := svc.Register("grandma@example.com", "secret1", token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !grandma.IsActive {
+		t.Fatal("invited user should be active")
+	}
+	gScope, err := svc.ResolveScope(grandma)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gScope.FamilyID != ownerScope.FamilyID || gScope.MemberRole != models.MemberCaregiver {
+		t.Fatalf("unexpected caregiver scope %+v", gScope)
+	}
+	// Token is single-use.
+	if _, err := svc.Register("other@example.com", "secret1", token); !errors.Is(err, services.ErrInviteInvalid) {
+		t.Fatalf("reuse err = %v", err)
+	}
+
+	// Owner post; caregiver may read but not edit or delete it.
+	post := &models.Post{Date: time.Now(), Text: "Arzttermin #Arzt mit @Lena"}
+	if err := svc.CreateOrUpdatePost(ownerScope, post); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.GetPost(gScope, post.ID); err != nil {
+		t.Fatalf("caregiver read: %v", err)
+	}
+	edit := &models.Post{ID: post.ID, Date: time.Now(), Text: "changed"}
+	if err := svc.CreateOrUpdatePost(gScope, edit); !errors.Is(err, services.ErrPermission) {
+		t.Fatalf("caregiver edit err = %v", err)
+	}
+	if err := svc.DeletePost(gScope, post.ID); err == nil {
+		t.Fatal("caregiver delete should fail")
+	}
+
+	// A user in another family sees nothing.
+	stranger := activeUser(t, svc, repo, "stranger@example.com")
+	sScope, err := svc.ResolveScope(stranger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sScope.FamilyID == ownerScope.FamilyID {
+		t.Fatal("stranger must get an own family")
+	}
+	if _, err := svc.GetPost(sScope, post.ID); err == nil {
+		t.Fatal("stranger must not read the post")
+	}
+	list, err := svc.ListPosts(sScope, services.DateFilter{}, nil, nil, "", services.NewPagination(1, 20))
+	if err != nil || list.Pagination.TotalItems != 0 {
+		t.Fatalf("stranger posts = %d, err %v", list.Pagination.TotalItems, err)
+	}
+	// Same person name in both families is allowed.
+	if _, err := svc.CreatePerson(sScope, "Lena", nil, true); err != nil {
+		t.Fatalf("person in other family: %v", err)
+	}
+
+	// The last owner cannot be demoted.
+	members, _ := svc.ListMembers(ownerScope)
+	var ownerMember models.FamilyMember
+	for _, m := range members {
+		if m.UserID == owner.ID {
+			ownerMember = m
+		}
+	}
+	if err := svc.UpdateMember(ownerScope, ownerMember.ID, models.MemberParent, nil); !errors.Is(err, services.ErrLastOwner) {
+		t.Fatalf("demote last owner err = %v", err)
+	}
+	// Caregivers cannot manage members.
+	if err := svc.UpdateMember(gScope, ownerMember.ID, models.MemberViewer, nil); !errors.Is(err, services.ErrPermission) {
+		t.Fatalf("caregiver manage err = %v", err)
+	}
+}
+
+func TestAcceptInviteMovesEmptyFamilyOnly(t *testing.T) {
+	svc, repo := newMySQLService(t)
+	owner := activeUser(t, svc, repo, "a@example.com")
+	ownerScope, _ := svc.ResolveScope(owner)
+	joiner := activeUser(t, svc, repo, "b@example.com")
+	joinerScope, _ := svc.ResolveScope(joiner) // gets an empty own family
+
+	_, link, err := svc.CreateInvite(ownerScope, "b@example.com", models.MemberParent, nil, "http://x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AcceptInvite(joiner.ID, link[len("http://x/invite/"):]); err != nil {
+		t.Fatalf("accept: %v", err)
+	}
+	after, _ := svc.ResolveScope(joiner)
+	if after.FamilyID != ownerScope.FamilyID || after.FamilyID == joinerScope.FamilyID {
+		t.Fatalf("joiner not moved: %+v", after)
+	}
+
+	// A family with only a calendar event is not empty either.
+	fourth := activeUser(t, svc, repo, "d@example.com")
+	fourthScope, _ := svc.ResolveScope(fourth)
+	if _, err := repo.DB.Exec(`INSERT INTO events (family_id, title, starts_at, ends_at, created_at, updated_at) VALUES (?, 'x', UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP())`, fourthScope.FamilyID); err != nil {
+		t.Fatal(err)
+	}
+	_, link3, _ := svc.CreateInvite(ownerScope, "d@example.com", models.MemberParent, nil, "http://x")
+	if err := svc.AcceptInvite(fourth.ID, link3[len("http://x/invite/"):]); !errors.Is(err, services.ErrAlreadyMember) {
+		t.Fatalf("accept with event err = %v", err)
+	}
+
+	// A user whose family has content cannot switch.
+	third := activeUser(t, svc, repo, "c@example.com")
+	thirdScope, _ := svc.ResolveScope(third)
+	if err := svc.CreateOrUpdatePost(thirdScope, &models.Post{Date: time.Now(), Text: "mine"}); err != nil {
+		t.Fatal(err)
+	}
+	_, link2, _ := svc.CreateInvite(ownerScope, "c@example.com", models.MemberParent, nil, "http://x")
+	if err := svc.AcceptInvite(third.ID, link2[len("http://x/invite/"):]); !errors.Is(err, services.ErrAlreadyMember) {
+		t.Fatalf("accept with content err = %v", err)
+	}
+}

@@ -28,30 +28,39 @@ type Config struct {
 	SMTPUser      string
 	SMTPPassword  string
 	SMTPFrom      string
+	// PublicBaseURL is the browser-facing origin used in links (invites, iCal feeds, share links).
+	PublicBaseURL string
+	// HolidaysAPIURL is the OpenHolidays API base URL; empty disables holiday import.
+	HolidaysAPIURL string
+	// SchedulerEnabled turns the background job runner on or off.
+	SchedulerEnabled bool
 }
 
 func Load() Config {
 	return Config{
-		Env:           getEnv("APP_ENV", "development"),
-		Port:          getEnv("PORT", "8080"),
-		DatabaseDSN:   getEnv("MYSQL_DSN", ""),
-		SessionSecret: getEnv("SESSION_SECRET", ""),
-		CORSOrigins:   getEnvList("CORS_ALLOW_ORIGINS", nil),
-		CookieSecure:  getEnv("COOKIE_SECURE", "false") == "true",
-		UploadDir:     getEnv("UPLOAD_DIR", "./uploads"),
-		MaxUploadMB:   getEnvInt("MAX_UPLOAD_MB", 25),
-		DBMaxOpen:     int(getEnvInt("DB_MAX_OPEN", 10)),
-		DBMaxIdle:     int(getEnvInt("DB_MAX_IDLE", 5)),
-		DBMaxLifetime: int(getEnvInt("DB_MAX_LIFETIME_MINUTES", 5)),
-		AllowedTypes:  getEnvList("ALLOWED_UPLOAD_TYPES", []string{"image/jpeg", "image/png", "application/pdf"}),
-		RateLimitMax:  int(getEnvInt("RATE_LIMIT_MAX", 200)),
-		RateLimitTTL:  int(getEnvInt("RATE_LIMIT_WINDOW_SECONDS", 60)),
-		AdminEmail:    getEnv("ADMIN_EMAIL", ""),
-		SMTPHost:      getEnv("SMTP_HOST", ""),
-		SMTPPort:      int(getEnvInt("SMTP_PORT", 587)),
-		SMTPUser:      getEnv("SMTP_USER", ""),
-		SMTPPassword:  getEnv("SMTP_PASSWORD", ""),
-		SMTPFrom:      getEnv("SMTP_FROM", ""),
+		Env:              getEnv("APP_ENV", "development"),
+		Port:             getEnv("PORT", "8080"),
+		DatabaseDSN:      getEnv("MYSQL_DSN", ""),
+		SessionSecret:    getEnv("SESSION_SECRET", ""),
+		CORSOrigins:      getEnvList("CORS_ALLOW_ORIGINS", nil),
+		CookieSecure:     getEnv("COOKIE_SECURE", "false") == "true",
+		UploadDir:        getEnv("UPLOAD_DIR", "./uploads"),
+		MaxUploadMB:      getEnvInt("MAX_UPLOAD_MB", 25),
+		DBMaxOpen:        int(getEnvInt("DB_MAX_OPEN", 10)),
+		DBMaxIdle:        int(getEnvInt("DB_MAX_IDLE", 5)),
+		DBMaxLifetime:    int(getEnvInt("DB_MAX_LIFETIME_MINUTES", 5)),
+		AllowedTypes:     getEnvList("ALLOWED_UPLOAD_TYPES", []string{"image/jpeg", "image/png", "application/pdf"}),
+		RateLimitMax:     int(getEnvInt("RATE_LIMIT_MAX", 200)),
+		RateLimitTTL:     int(getEnvInt("RATE_LIMIT_WINDOW_SECONDS", 60)),
+		AdminEmail:       getEnv("ADMIN_EMAIL", ""),
+		SMTPHost:         getEnv("SMTP_HOST", ""),
+		SMTPPort:         int(getEnvInt("SMTP_PORT", 587)),
+		SMTPUser:         getEnv("SMTP_USER", ""),
+		SMTPPassword:     getEnv("SMTP_PASSWORD", ""),
+		SMTPFrom:         getEnv("SMTP_FROM", ""),
+		PublicBaseURL:    strings.TrimRight(getEnv("PUBLIC_BASE_URL", "http://localhost:3000"), "/"),
+		HolidaysAPIURL:   getEnvAllowEmpty("HOLIDAYS_API_URL", "https://openholidaysapi.org"),
+		SchedulerEnabled: getEnv("SCHEDULER_ENABLED", "true") == "true",
 	}
 }
 
@@ -85,6 +94,15 @@ func getEnvList(key string, fallback []string) []string {
 		if len(cleaned) > 0 {
 			return cleaned
 		}
+	}
+	return fallback
+}
+
+// getEnvAllowEmpty returns the value when the variable is set, even if it is empty
+// (an empty value disables the feature); otherwise the fallback.
+func getEnvAllowEmpty(key, fallback string) string {
+	if value, ok := os.LookupEnv(key); ok {
+		return strings.TrimSpace(value)
 	}
 	return fallback
 }

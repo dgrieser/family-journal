@@ -15,6 +15,7 @@ import (
 
 	"familyjournal/backend/internal/email"
 	"familyjournal/backend/internal/handlers"
+	"familyjournal/backend/internal/middleware"
 	"familyjournal/backend/internal/models"
 	"familyjournal/backend/internal/services"
 
@@ -23,18 +24,19 @@ import (
 )
 
 type fakeRepo struct {
-	users          map[string]*models.User
-	tagsCreated    []string
-	personsCreated []string
-	postToReturn   *models.Post
-	attachmentByID *models.Attachment
-	personsToList  []models.Person
-	deletedPostID  int64
-	deletedUserID  int64
-	ownerFilterNil bool
-	totalPosts     int
-	totalPersons   int
-	listPostsArgs  struct {
+	users           map[string]*models.User
+	tagsCreated     []string
+	personsCreated  []string
+	postToReturn    *models.Post
+	attachmentByID  *models.Attachment
+	personsToList   []models.Person
+	deletedPostID   int64
+	deletedUserID   int64
+	deletedFamilyID int64
+	ownerFilterNil  bool
+	totalPosts      int
+	totalPersons    int
+	listPostsArgs   struct {
 		date     services.DateFilter
 		hashtags []string
 		persons  []string
@@ -51,6 +53,24 @@ type fakeRepo struct {
 
 func newFakeRepo() *fakeRepo {
 	return &fakeRepo{users: map[string]*models.User{}}
+}
+
+// ownerScope is the scope of user 1, owner of family 1.
+func ownerScope() services.AccessScope {
+	return services.AccessScope{UserID: 1, Role: models.RoleUser, FamilyID: 1, MemberRole: models.MemberOwner}
+}
+
+// caregiverScope is the scope of user 1, caregiver in family 1 (edits only own items).
+func caregiverScope() services.AccessScope {
+	return services.AccessScope{UserID: 1, Role: models.RoleUser, FamilyID: 1, MemberRole: models.MemberCaregiver}
+}
+
+// withScope stores scope for handlers mounted without RequireAuth.
+func withScope(scope services.AccessScope) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		middleware.SetScope(c, scope)
+		return c.Next()
+	}
 }
 
 func (f *fakeRepo) CreateUser(user *models.User) error {
@@ -76,64 +96,106 @@ func (f *fakeRepo) GetUserByID(id int64) (*models.User, error) {
 	return nil, fiber.ErrNotFound
 }
 
-func (f *fakeRepo) UpdateUserProfile(id int64, email string) error               { return nil }
-func (f *fakeRepo) UpdateUserPassword(id int64, passwordHash string) error       { return nil }
-func (f *fakeRepo) ListUsers() ([]models.User, error) { return nil, nil }
-func (f *fakeRepo) GetAdminEmails() ([]string, error) { return nil, nil }
-func (f *fakeRepo) UpdateUserRole(id int64, role string) error                   { return nil }
-func (f *fakeRepo) UpdateUserActive(id int64, active bool) error                 { return nil }
-func (f *fakeRepo) CreatePerson(person *models.Person) error                     { return nil }
-func (f *fakeRepo) UpdatePerson(person *models.Person, ownerFilter *int64) error { return nil }
-func (f *fakeRepo) DeletePerson(id int64, ownerFilter *int64) error              { return nil }
-func (f *fakeRepo) ListPersons(ownerFilter *int64, search string, limit, offset int) ([]models.Person, error) {
+func (f *fakeRepo) UpdateUserProfile(id int64, email string) error         { return nil }
+func (f *fakeRepo) UpdateUserPassword(id int64, passwordHash string) error { return nil }
+func (f *fakeRepo) UpdateUserPreferences(id int64, displayName *string, locale string) error {
+	return nil
+}
+func (f *fakeRepo) ListUsers() ([]models.User, error)            { return nil, nil }
+func (f *fakeRepo) GetAdminEmails() ([]string, error)            { return nil, nil }
+func (f *fakeRepo) UpdateUserRole(id int64, role string) error   { return nil }
+func (f *fakeRepo) DeleteUser(id int64) error                    { return nil }
+func (f *fakeRepo) UpdateUserActive(id int64, active bool) error { return nil }
+
+// FamilyRepository: every user belongs to family 1 as owner.
+func (f *fakeRepo) CreateFamilyWithOwner(name string, ownerID int64) (*models.Family, error) {
+	return &models.Family{ID: 1, Name: name}, nil
+}
+func (f *fakeRepo) GetFamily(id int64) (*models.Family, error) {
+	return &models.Family{ID: id, Name: "Test", Timezone: "Europe/Berlin"}, nil
+}
+func (f *fakeRepo) UpdateFamily(family *models.Family) error { return nil }
+func (f *fakeRepo) GetMembershipByUser(userID int64) (*models.FamilyMember, error) {
+	return &models.FamilyMember{ID: userID, FamilyID: 1, UserID: userID, Role: models.MemberOwner}, nil
+}
+func (f *fakeRepo) GetMember(familyID, memberID int64) (*models.FamilyMember, error) {
+	return nil, sql.ErrNoRows
+}
+func (f *fakeRepo) ListMembers(familyID int64) ([]models.FamilyMember, error) { return nil, nil }
+func (f *fakeRepo) AddMember(familyID, userID int64, role string, relationship *string) error {
+	return nil
+}
+func (f *fakeRepo) UpdateMember(familyID, memberID int64, role string, relationship *string) error {
+	return nil
+}
+func (f *fakeRepo) RemoveMember(familyID, memberID int64) error { return nil }
+func (f *fakeRepo) CountOwners(familyID int64) (int, error)     { return 1, nil }
+func (f *fakeRepo) CreateInvite(inv *models.FamilyInvite) error { return nil }
+func (f *fakeRepo) ListOpenInvites(familyID int64) ([]models.FamilyInvite, error) {
+	return nil, nil
+}
+func (f *fakeRepo) GetInviteByTokenHash(hash string) (*models.FamilyInvite, error) {
+	return nil, sql.ErrNoRows
+}
+func (f *fakeRepo) DeleteInvite(familyID, inviteID int64) error { return nil }
+func (f *fakeRepo) AcceptInvite(inviteID, familyID, userID int64, role string, relationship *string) error {
+	return nil
+}
+
+// PersonRepository
+func (f *fakeRepo) CreatePerson(person *models.Person) error { return nil }
+func (f *fakeRepo) GetPerson(id, familyID int64) (*models.Person, error) {
+	return &models.Person{ID: id}, nil
+}
+func (f *fakeRepo) UpdatePerson(person *models.Person, familyID int64, ownerFilter *int64) error {
+	return nil
+}
+func (f *fakeRepo) DeletePerson(id, familyID int64, ownerFilter *int64) error { return nil }
+func (f *fakeRepo) ListPersonsPaginated(familyID int64, search string, childrenOnly bool, limit, offset int) ([]models.Person, int, error) {
 	f.listPersonsArgs.search = search
 	f.listPersonsArgs.limit = limit
 	f.listPersonsArgs.offset = offset
-	return f.personsToList, nil
+	return f.personsToList, f.totalPersons, nil
 }
-func (f *fakeRepo) ListPersonsPaginated(ownerFilter *int64, search string, limit, offset int) ([]models.Person, int, error) {
-	persons, err := f.ListPersons(ownerFilter, search, limit, offset)
-	if err != nil {
-		return nil, 0, err
-	}
-	return persons, f.totalPersons, nil
-}
-func (f *fakeRepo) CountPersons(ownerFilter *int64, search string) (int, error) {
-	f.listPersonsArgs.search = search
-	return f.totalPersons, nil
-}
-func (f *fakeRepo) FindOrCreatePerson(userID int64, name string) (*models.Person, error) {
+func (f *fakeRepo) ListChildren(familyID int64) ([]models.Person, error) { return nil, nil }
+func (f *fakeRepo) FindOrCreatePerson(familyID, userID int64, name string) (*models.Person, error) {
 	f.personsCreated = append(f.personsCreated, name)
 	return &models.Person{ID: int64(len(f.personsCreated)), Name: name}, nil
 }
-func (f *fakeRepo) CreateHashtag(tag *models.Hashtag) error              { return nil }
-func (f *fakeRepo) ListHashtags(ownerFilter *int64) ([]models.Hashtag, error) {
-	return nil, nil
-}
-func (f *fakeRepo) FindOrCreateHashtag(name string, userID int64) (*models.Hashtag, error) {
+
+// HashtagRepository
+func (f *fakeRepo) CreateHashtag(tag *models.Hashtag) error                  { return nil }
+func (f *fakeRepo) ListHashtags(familyID int64) ([]models.Hashtag, error)    { return nil, nil }
+func (f *fakeRepo) ListAllHashtags(familyID int64) ([]models.Hashtag, error) { return nil, nil }
+func (f *fakeRepo) FindOrCreateHashtag(familyID int64, name string, userID int64) (*models.Hashtag, error) {
 	f.tagsCreated = append(f.tagsCreated, name)
 	return &models.Hashtag{ID: int64(len(f.tagsCreated)), Name: name}, nil
 }
-func (f *fakeRepo) ListAllHashtags() ([]models.Hashtag, error)                            { return nil, nil }
-func (f *fakeRepo) UpdateHashtag(tag *models.Hashtag, ownerFilter *int64) error           { return nil }
-func (f *fakeRepo) DeleteHashtag(id int64, ownerFilter *int64) error                      { return nil }
-func (f *fakeRepo) CreatePost(post *models.Post) error { post.ID = 1; return nil }
-func (f *fakeRepo) UpdatePost(post *models.Post) error { return nil }
-func (f *fakeRepo) DeletePost(id int64, ownerFilter *int64) error {
+func (f *fakeRepo) UpdateHashtag(tag *models.Hashtag, familyID int64, ownerFilter *int64) error {
+	return nil
+}
+func (f *fakeRepo) DeleteHashtag(id, familyID int64, ownerFilter *int64) error { return nil }
+func (f *fakeRepo) ListTagsForPosts(postIDs []int64) (map[int64][]models.Hashtag, error) {
+	return map[int64][]models.Hashtag{}, nil
+}
+
+// PostRepository
+func (f *fakeRepo) DeletePost(id, familyID int64, ownerFilter *int64) error {
 	f.deletedPostID = id
+	f.deletedFamilyID = familyID
 	f.ownerFilterNil = ownerFilter == nil
 	if ownerFilter != nil {
 		f.deletedUserID = *ownerFilter
 	}
 	return nil
 }
-func (f *fakeRepo) GetPost(id int64, ownerFilter *int64) (*models.Post, error) {
+func (f *fakeRepo) GetPost(id, familyID int64) (*models.Post, error) {
 	if f.postToReturn != nil {
 		return f.postToReturn, nil
 	}
-	return &models.Post{}, nil
+	return &models.Post{ID: id, FamilyID: familyID}, nil
 }
-func (f *fakeRepo) ListPosts(ownerFilter *int64, dateFilter services.DateFilter, hashtags, persons []string, search string, limit, offset int) ([]models.Post, error) {
+func (f *fakeRepo) ListPosts(familyID int64, dateFilter services.DateFilter, hashtags, persons []string, search string, limit, offset int) ([]models.Post, error) {
 	f.listPostsArgs.date = dateFilter
 	f.listPostsArgs.hashtags = hashtags
 	f.listPostsArgs.persons = persons
@@ -142,28 +204,12 @@ func (f *fakeRepo) ListPosts(ownerFilter *int64, dateFilter services.DateFilter,
 	f.listPostsArgs.offset = offset
 	return nil, nil
 }
-func (f *fakeRepo) ListPostsPaginated(ownerFilter *int64, dateFilter services.DateFilter, hashtags, persons []string, search string, limit, offset int) ([]models.Post, int, error) {
-	posts, err := f.ListPosts(ownerFilter, dateFilter, hashtags, persons, search, limit, offset)
+func (f *fakeRepo) ListPostsPaginated(familyID int64, dateFilter services.DateFilter, hashtags, persons []string, search string, limit, offset int) ([]models.Post, int, error) {
+	posts, err := f.ListPosts(familyID, dateFilter, hashtags, persons, search, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
 	return posts, f.totalPosts, nil
-}
-func (f *fakeRepo) CountPosts(ownerFilter *int64, dateFilter services.DateFilter, hashtags, persons []string, search string) (int, error) {
-	return f.totalPosts, nil
-}
-func (f *fakeRepo) ReplacePostTags(postID int64, tags []models.Hashtag) error       { return nil }
-func (f *fakeRepo) ReplacePostMentions(postID int64, persons []models.Person) error { return nil }
-func (f *fakeRepo) ListPostComments(postID int64) ([]models.Comment, error)         { return nil, nil }
-func (f *fakeRepo) CreateComment(comment *models.Comment) error                     { return nil }
-func (f *fakeRepo) UpdateComment(comment *models.Comment, ownerFilter *int64) error { return nil }
-func (f *fakeRepo) DeleteComment(id int64, ownerFilter *int64) error                { return nil }
-func (f *fakeRepo) ListPostTags(postID int64) ([]models.Hashtag, error)             { return nil, nil }
-func (f *fakeRepo) ListPostPersons(postID int64) ([]models.Person, error)           { return nil, nil }
-func (f *fakeRepo) ListPostAttachments(postID int64) ([]models.Attachment, error)   { return nil, nil }
-func (f *fakeRepo) CreateAttachment(att *models.Attachment) error                   { return nil }
-func (f *fakeRepo) ListTagsForPosts(postIDs []int64) (map[int64][]models.Hashtag, error) {
-	return map[int64][]models.Hashtag{}, nil
 }
 func (f *fakeRepo) ListPersonsForPosts(postIDs []int64) (map[int64][]models.Person, error) {
 	return map[int64][]models.Person{}, nil
@@ -183,7 +229,7 @@ func (f *fakeRepo) ListAttachmentsForPosts(postIDs []int64) (map[int64][]models.
 	}
 	return result, nil
 }
-func (f *fakeRepo) SavePostWithRelations(ownerID int64, ownerFilter *int64, post *models.Post, tagNames, personNames []string) error {
+func (f *fakeRepo) SavePostWithRelations(familyID, ownerID int64, ownerFilter *int64, post *models.Post, tagNames, personNames []string) error {
 	f.tagsCreated = append(f.tagsCreated, tagNames...)
 	f.personsCreated = append(f.personsCreated, personNames...)
 	if post.ID == 0 {
@@ -191,14 +237,24 @@ func (f *fakeRepo) SavePostWithRelations(ownerID int64, ownerFilter *int64, post
 	}
 	return nil
 }
-func (f *fakeRepo) GetAttachmentByID(id int64, ownerFilter *int64) (*models.Attachment, error) {
+
+// CommentRepository
+func (f *fakeRepo) CreateComment(comment *models.Comment) error { return nil }
+func (f *fakeRepo) UpdateComment(comment *models.Comment, familyID int64, ownerFilter *int64) error {
+	return nil
+}
+func (f *fakeRepo) DeleteComment(id, familyID int64, ownerFilter *int64) error { return nil }
+
+// AttachmentRepository
+func (f *fakeRepo) CreateAttachment(att *models.Attachment) error { return nil }
+func (f *fakeRepo) GetAttachmentByID(id, familyID int64) (*models.Attachment, error) {
 	if f.attachmentByID != nil {
 		return f.attachmentByID, nil
 	}
 	return nil, sql.ErrNoRows
 }
 
-func (f *fakeRepo) DeleteAttachmentByID(id int64, ownerFilter *int64) error { return nil }
+func (f *fakeRepo) DeleteAttachmentByID(id, familyID int64, ownerFilter *int64) error { return nil }
 
 func TestJSONErrorHandlerReturnsErrorObject(t *testing.T) {
 	app := fiber.New(fiber.Config{ErrorHandler: handlers.JSONErrorHandler})
@@ -318,13 +374,13 @@ func TestJSONErrorHandlerUsesStatusTextForClientErrorsWithoutMessage(t *testing.
 
 func newAuthTestApp() (*fiber.App, *fakeRepo) {
 	repo := newFakeRepo()
-	service := services.New(repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
+	service := services.New(repo, repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
 	store := session.New()
 	app := fiber.New(fiber.Config{ErrorHandler: handlers.JSONErrorHandler})
 	h := &handlers.AuthHandler{Service: service, Store: store}
 	app.Post("/register", h.Register)
 	app.Post("/login", h.Login)
-	app.Get("/profile", h.Profile)
+	app.Get("/profile", middleware.RequireAuth(store, service), h.Profile)
 	return app, repo
 }
 
@@ -416,9 +472,9 @@ func TestRegisterRejectsInvalidEmail(t *testing.T) {
 
 func TestCreatePostParsesTagsAndPersons(t *testing.T) {
 	repo := newFakeRepo()
-	service := services.New(repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
+	service := services.New(repo, repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
 	post := &models.Post{UserID: 1, Date: time.Now(), Text: "Today #Care with @Lena"}
-	if err := service.CreateOrUpdatePost(services.NewAccessScope(1, models.RoleUser), post); err != nil {
+	if err := service.CreateOrUpdatePost(ownerScope(), post); err != nil {
 		t.Fatalf("create post: %v", err)
 	}
 	if len(repo.tagsCreated) != 1 || repo.tagsCreated[0] != "Care" {
@@ -432,17 +488,11 @@ func TestCreatePostParsesTagsAndPersons(t *testing.T) {
 func TestListPostsFilters(t *testing.T) {
 	repo := newFakeRepo()
 	repo.totalPosts = 42
-	service := services.New(repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
+	service := services.New(repo, repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
 	store := session.New()
 	app := fiber.New()
 	postsHandler := &handlers.PostsHandler{Service: service, Store: store}
-	app.Use(func(c *fiber.Ctx) error {
-		sess, _ := store.Get(c)
-		sess.Set("user_id", int64(1))
-		sess.Set("role", "user")
-		_ = sess.Save()
-		return c.Next()
-	})
+	app.Use(withScope(ownerScope()))
 	app.Get("/posts", postsHandler.List)
 
 	date := time.Now().Format("2006-01-02")
@@ -486,17 +536,11 @@ func TestListPersonsFilters(t *testing.T) {
 	repo := newFakeRepo()
 	repo.totalPersons = 3
 	repo.personsToList = []models.Person{{ID: 1, Name: "Lena"}}
-	service := services.New(repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
+	service := services.New(repo, repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
 	store := session.New()
 	app := fiber.New()
 	personsHandler := &handlers.PersonsHandler{Service: service, Store: store}
-	app.Use(func(c *fiber.Ctx) error {
-		sess, _ := store.Get(c)
-		sess.Set("user_id", int64(1))
-		sess.Set("role", "user")
-		_ = sess.Save()
-		return c.Next()
-	})
+	app.Use(withScope(ownerScope()))
 	app.Get("/persons", personsHandler.List)
 
 	req := httptest.NewRequest(http.MethodGet, "/persons?search=len&page=2&pageSize=1", nil)
@@ -529,29 +573,70 @@ func TestListPersonsFilters(t *testing.T) {
 	}
 }
 
-func TestAdminDeletePostUsesUnscopedAccess(t *testing.T) {
-	repo := newFakeRepo()
-	service := services.New(repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
-
-	err := service.DeletePost(services.NewAccessScope(99, models.RoleAdmin), 42)
-	if err != nil {
-		t.Fatalf("delete post: %v", err)
+func TestDeletePostOwnerFilterByMemberRole(t *testing.T) {
+	for _, role := range []string{models.MemberOwner, models.MemberParent} {
+		repo := newFakeRepo()
+		service := services.New(repo, repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
+		scope := services.AccessScope{UserID: 99, Role: models.RoleUser, FamilyID: 7, MemberRole: role}
+		if err := service.DeletePost(scope, 42); err != nil {
+			t.Fatalf("%s delete post: %v", role, err)
+		}
+		if !repo.ownerFilterNil {
+			t.Fatalf("expected %s delete to skip owner filter", role)
+		}
+		if repo.deletedPostID != 42 || repo.deletedFamilyID != 7 {
+			t.Fatalf("expected %s delete of post 42 in family 7, got post %d family %d", role, repo.deletedPostID, repo.deletedFamilyID)
+		}
 	}
-	if !repo.ownerFilterNil {
-		t.Fatalf("expected admin delete to skip owner filter")
+
+	repo := newFakeRepo()
+	service := services.New(repo, repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
+	scope := services.AccessScope{UserID: 99, Role: models.RoleUser, FamilyID: 7, MemberRole: models.MemberCaregiver}
+	if err := service.DeletePost(scope, 42); err != nil {
+		t.Fatalf("caregiver delete post: %v", err)
+	}
+	if repo.ownerFilterNil || repo.deletedUserID != 99 {
+		t.Fatalf("expected caregiver delete to be limited to own user id, got nil=%v user=%d", repo.ownerFilterNil, repo.deletedUserID)
+	}
+}
+
+func TestAdminWithoutFamilyRoleCannotDeletePost(t *testing.T) {
+	repo := newFakeRepo()
+	service := services.New(repo, repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
+	err := service.DeletePost(services.NewAccessScope(99, models.RoleAdmin), 42)
+	if !errors.Is(err, services.ErrPermission) {
+		t.Fatalf("expected ErrPermission for admin without member role, got %v", err)
+	}
+	if repo.deletedPostID != 0 {
+		t.Fatalf("did not expect repository delete call")
+	}
+}
+
+func TestViewerCannotCreatePost(t *testing.T) {
+	repo := newFakeRepo()
+	service := services.New(repo, repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
+	scope := services.AccessScope{UserID: 2, Role: models.RoleUser, FamilyID: 1, MemberRole: models.MemberViewer}
+	post := &models.Post{UserID: 2, Date: time.Now(), Text: "Viewer note #Care"}
+	err := service.CreateOrUpdatePost(scope, post)
+	if !errors.Is(err, services.ErrPermission) {
+		t.Fatalf("expected ErrPermission, got %v", err)
+	}
+	if len(repo.tagsCreated) != 0 || post.ID != 0 {
+		t.Fatalf("did not expect post to be saved")
 	}
 }
 
 func TestDeletePostRemovesAttachmentFiles(t *testing.T) {
 	repo := newFakeRepo()
 	repo.postToReturn = &models.Post{
-		ID: 1,
+		ID:     1,
+		UserID: 1,
 		Attachments: []models.Attachment{
 			{FileName: "test-file.jpg"},
 		},
 	}
 
-	service := services.New(repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
+	service := services.New(repo, repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
 	store := session.New()
 	uploadDir := t.TempDir()
 	filePath := filepath.Join(uploadDir, "test-file.jpg")
@@ -561,13 +646,7 @@ func TestDeletePostRemovesAttachmentFiles(t *testing.T) {
 
 	app := fiber.New()
 	postsHandler := &handlers.PostsHandler{Service: service, Store: store, UploadDir: uploadDir}
-	app.Use(func(c *fiber.Ctx) error {
-		sess, _ := store.Get(c)
-		sess.Set("user_id", int64(1))
-		sess.Set("role", "user")
-		_ = sess.Save()
-		return c.Next()
-	})
+	app.Use(withScope(caregiverScope()))
 	app.Delete("/posts/:id", postsHandler.Delete)
 
 	req := httptest.NewRequest(http.MethodDelete, "/posts/1", nil)
@@ -579,8 +658,44 @@ func TestDeletePostRemovesAttachmentFiles(t *testing.T) {
 	if _, err := os.Stat(filePath); !os.IsNotExist(err) {
 		t.Fatalf("expected attachment file to be removed")
 	}
-	if repo.deletedPostID != 1 || repo.deletedUserID != 1 {
-		t.Fatalf("expected delete to be called with post and user ids")
+	if repo.deletedPostID != 1 || repo.deletedFamilyID != 1 || repo.deletedUserID != 1 {
+		t.Fatalf("expected delete to be called with post, family and user ids")
+	}
+}
+
+func TestDeletePostForbiddenForCaregiverOnOthersPost(t *testing.T) {
+	repo := newFakeRepo()
+	repo.postToReturn = &models.Post{
+		ID:          1,
+		UserID:      2,
+		Attachments: []models.Attachment{{FileName: "keep.jpg"}},
+	}
+
+	service := services.New(repo, repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
+	uploadDir := t.TempDir()
+	filePath := filepath.Join(uploadDir, "keep.jpg")
+	if err := os.WriteFile(filePath, []byte("content"), 0o600); err != nil {
+		t.Fatalf("write attachment file: %v", err)
+	}
+
+	app := fiber.New(fiber.Config{ErrorHandler: handlers.JSONErrorHandler})
+	postsHandler := &handlers.PostsHandler{Service: service, Store: session.New(), UploadDir: uploadDir}
+	app.Use(withScope(caregiverScope()))
+	app.Delete("/posts/:id", postsHandler.Delete)
+
+	req := httptest.NewRequest(http.MethodDelete, "/posts/1", nil)
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatalf("delete post request failed: %v", err)
+	}
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected status 403, got %d", resp.StatusCode)
+	}
+	if _, err := os.Stat(filePath); err != nil {
+		t.Fatalf("expected attachment file to remain: %v", err)
+	}
+	if repo.deletedPostID != 0 {
+		t.Fatalf("did not expect repository delete call")
 	}
 }
 
@@ -594,7 +709,7 @@ func TestDeletePostAttemptsAllAttachmentDeletesOnError(t *testing.T) {
 		},
 	}
 
-	service := services.New(repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
+	service := services.New(repo, repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
 	store := session.New()
 	uploadDir := t.TempDir()
 
@@ -613,13 +728,7 @@ func TestDeletePostAttemptsAllAttachmentDeletesOnError(t *testing.T) {
 
 	app := fiber.New()
 	postsHandler := &handlers.PostsHandler{Service: service, Store: store, UploadDir: uploadDir}
-	app.Use(func(c *fiber.Ctx) error {
-		sess, _ := store.Get(c)
-		sess.Set("user_id", int64(1))
-		sess.Set("role", "user")
-		_ = sess.Save()
-		return c.Next()
-	})
+	app.Use(withScope(ownerScope()))
 	app.Delete("/posts/:id", postsHandler.Delete)
 
 	req := httptest.NewRequest(http.MethodDelete, "/posts/1", nil)
@@ -648,7 +757,7 @@ func TestDeletePostUsesBaseFileNameForAttachmentCleanup(t *testing.T) {
 		},
 	}
 
-	service := services.New(repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
+	service := services.New(repo, repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
 	store := session.New()
 	uploadDir := t.TempDir()
 	parentDir := filepath.Dir(uploadDir)
@@ -664,13 +773,7 @@ func TestDeletePostUsesBaseFileNameForAttachmentCleanup(t *testing.T) {
 
 	app := fiber.New()
 	postsHandler := &handlers.PostsHandler{Service: service, Store: store, UploadDir: uploadDir}
-	app.Use(func(c *fiber.Ctx) error {
-		sess, _ := store.Get(c)
-		sess.Set("user_id", int64(1))
-		sess.Set("role", "user")
-		_ = sess.Save()
-		return c.Next()
-	})
+	app.Use(withScope(ownerScope()))
 	app.Delete("/posts/:id", postsHandler.Delete)
 
 	req := httptest.NewRequest(http.MethodDelete, "/posts/1", nil)
@@ -691,7 +794,7 @@ func TestDownloadAttachmentByIDSetsSafeDownloadHeaders(t *testing.T) {
 	repo := newFakeRepo()
 	repo.attachmentByID = &models.Attachment{FileName: "sample.png", FileType: "image/png"}
 
-	service := services.New(repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
+	service := services.New(repo, repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
 	store := session.New()
 	uploadDir := t.TempDir()
 	filePath := filepath.Join(uploadDir, "sample.png")
@@ -701,13 +804,7 @@ func TestDownloadAttachmentByIDSetsSafeDownloadHeaders(t *testing.T) {
 
 	app := fiber.New()
 	postsHandler := &handlers.PostsHandler{Service: service, Store: store, UploadDir: uploadDir}
-	app.Use(func(c *fiber.Ctx) error {
-		sess, _ := store.Get(c)
-		sess.Set("user_id", int64(1))
-		sess.Set("role", "user")
-		_ = sess.Save()
-		return c.Next()
-	})
+	app.Use(withScope(ownerScope()))
 	app.Get("/attachments/:id/download", postsHandler.DownloadAttachmentByID)
 
 	req := httptest.NewRequest(http.MethodGet, "/attachments/1/download", nil)
@@ -729,7 +826,7 @@ func TestDownloadAttachmentByIDSetsSafeDownloadHeaders(t *testing.T) {
 
 func TestServiceNormalizesNilSlices(t *testing.T) {
 	repo := newFakeRepo()
-	service := services.New(repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
+	service := services.New(repo, repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
 
 	users, err := service.ListUsers()
 	if err != nil {
@@ -739,7 +836,7 @@ func TestServiceNormalizesNilSlices(t *testing.T) {
 		t.Fatalf("expected users slice to be non-nil")
 	}
 
-	personsPage, err := service.ListPersons(services.NewAccessScope(1, models.RoleUser), "", services.NewPagination(1, 20))
+	personsPage, err := service.ListPersons(ownerScope(), "", false, services.NewPagination(1, 20))
 	if err != nil {
 		t.Fatalf("list persons: %v", err)
 	}
@@ -747,7 +844,7 @@ func TestServiceNormalizesNilSlices(t *testing.T) {
 		t.Fatalf("expected persons slice to be non-nil")
 	}
 
-	tags, err := service.ListHashtags(services.NewAccessScope(1, models.RoleUser))
+	tags, err := service.ListHashtags(ownerScope())
 	if err != nil {
 		t.Fatalf("list hashtags: %v", err)
 	}
@@ -755,7 +852,7 @@ func TestServiceNormalizesNilSlices(t *testing.T) {
 		t.Fatalf("expected hashtags slice to be non-nil")
 	}
 
-	postsPage, err := service.ListPosts(services.NewAccessScope(1, models.RoleUser), services.DateFilter{}, nil, nil, "", services.NewPagination(1, 20))
+	postsPage, err := service.ListPosts(ownerScope(), services.DateFilter{}, nil, nil, "", services.NewPagination(1, 20))
 	if err != nil {
 		t.Fatalf("list posts: %v", err)
 	}
@@ -763,7 +860,7 @@ func TestServiceNormalizesNilSlices(t *testing.T) {
 		t.Fatalf("expected posts slice to be non-nil")
 	}
 
-	post, err := service.GetPost(services.NewAccessScope(1, models.RoleUser), 1)
+	post, err := service.GetPost(ownerScope(), 1)
 	if err != nil {
 		t.Fatalf("get post: %v", err)
 	}
