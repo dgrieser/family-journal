@@ -5,7 +5,7 @@ import api from '../../api';
 import { Alert, Badge, Button, Card, EmptyState, Field, Input, Modal, Select, Spinner, Textarea } from '../../ui';
 import { ChildSelect } from '../../components/ChildSelect';
 import { useAsync } from '../../lib/useAsync';
-import { familyCurrency, formatDate, formatMoney, todayISO } from '../../lib/format';
+import { familyCurrency, formatDateOnly, formatMoney, todayISO } from '../../lib/format';
 import { useAuthStore } from '../../store';
 import { userName, type FamilyMember } from '../../types';
 import { extractError } from '../../utils/apiError';
@@ -14,7 +14,7 @@ import { percentFromShares, sharesFromPercent, type SplitValue } from './split';
 import type { Category, Plan } from './types';
 import { amountInput, categoryLabel, parseAmount } from './utils';
 
-const day = (iso: string) => formatDate(iso + 'T12:00:00Z');
+const day = (iso: string) => formatDateOnly(iso);
 
 const PlanForm = ({ plan, categories, members, onClose, onSaved }: { plan: Plan | null; categories: Category[]; members: FamilyMember[]; onClose: () => void; onSaved: () => void }) => {
   const { t, i18n } = useTranslation('finances');

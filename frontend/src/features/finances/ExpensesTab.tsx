@@ -6,7 +6,7 @@ import { Alert, Badge, Button, Card, EmptyState, Field, Input, Select, Spinner }
 import { ChildSelect } from '../../components/ChildSelect';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useAsync } from '../../lib/useAsync';
-import { formatDate, formatMoney } from '../../lib/format';
+import { formatDateOnly, formatMoney } from '../../lib/format';
 import { userName, type FamilyMember } from '../../types';
 import { extractError } from '../../utils/apiError';
 import { CategoriesModal } from './CategoriesModal';
@@ -131,7 +131,7 @@ export const ExpensesTab = ({ categories, members, reloadCategories }: { categor
                         {e.plan_id && <Repeat size={13} className="text-stone-400 flex-shrink-0" aria-label={t('tab_plans')} />}
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-stone-500">
-                        <span>{formatDate(e.spent_on + 'T12:00:00Z')}</span>
+                        <span>{formatDateOnly(e.spent_on)}</span>
                         {e.category_name && <Badge tone="stone">{categoryLabel(t, e.category_key, e.category_name)}</Badge>}
                         {e.person_name && <Badge tone="violet">{e.person_name}</Badge>}
                         {e.paid_by_name && <span>{t('paid_by_x', { name: e.paid_by_name })}</span>}

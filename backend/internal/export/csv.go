@@ -36,7 +36,7 @@ func Separator(locale string) rune {
 func sanitizeRow(r []string) []string {
 	out := make([]string, len(r))
 	for i, v := range r {
-		if v != "" && (v[0] == '=' || v[0] == '+' || v[0] == '-' || v[0] == '@') {
+		if v != "" && (v[0] == '=' || v[0] == '+' || v[0] == '-' || v[0] == '@' || v[0] == '\t' || v[0] == '\r' || v[0] == '\n') {
 			v = "'" + v
 		}
 		out[i] = v

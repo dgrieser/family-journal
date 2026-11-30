@@ -15,6 +15,10 @@ const toDate = (v: string | Date) => (typeof v === 'string' ? new Date(v) : v);
 export const formatDate = (v: string | Date, opts: Intl.DateTimeFormatOptions = {}) =>
   new Intl.DateTimeFormat(locale(), { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: familyTimeZone(), ...opts }).format(toDate(v));
 
+/** Formats a date-only value (YYYY-MM-DD) as is, without timezone conversion. */
+export const formatDateOnly = (iso: string) =>
+  new Intl.DateTimeFormat(locale(), { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${iso.slice(0, 10)}T00:00:00Z`));
+
 /** 30.11.2026, 14:05 */
 export const formatDateTime = (v: string | Date) =>
   new Intl.DateTimeFormat(locale(), { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: familyTimeZone() }).format(toDate(v));

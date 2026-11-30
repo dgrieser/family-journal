@@ -510,41 +510,49 @@ func (s *Service) UpdateEntry(scope services.AccessScope, id int64, in EntryUpda
 	if err != nil {
 		return nil, err
 	}
+	// Only supplied fields are written, so concurrent attempt logging is not overwritten.
+	sets := []string{}
+	args := []any{}
+	set := func(col string, v any) {
+		sets = append(sets, col+" = ?")
+		args = append(args, v)
+	}
 	if in.Status != nil {
 		if !oneOf(*in.Status, entryStatuses) {
 			return nil, httpx.Invalid("invalid status")
 		}
 		if *in.Status != e.Status && isFinal(*in.Status) && !in.NextActionAt.Set {
-			e.NextActionAt = nil
+			set("next_action_at", nil)
 		}
-		e.Status = *in.Status
+		set("status", *in.Status)
 	}
 	if in.Priority != nil {
 		if *in.Priority < 1 || *in.Priority > 3 {
 			return nil, httpx.Invalid("priority must be 1, 2 or 3")
 		}
-		e.Priority = *in.Priority
+		set("priority", *in.Priority)
 	}
 	if in.Note != nil {
-		e.Note = strings.TrimSpace(*in.Note)
+		set("note", nullStr(strings.TrimSpace(*in.Note)))
 	}
 	if in.NextActionAt.Set {
-		e.NextActionAt = utcPtr(in.NextActionAt.Value)
+		set("next_action_at", utcPtr(in.NextActionAt.Value))
 	}
 	if in.WaitlistPosition.Set {
-		e.WaitlistPosition = in.WaitlistPosition.Value
+		set("waitlist_position", in.WaitlistPosition.Value)
 	}
 	if in.WaitlistEstimate != nil {
-		e.WaitlistEstimate = clip(*in.WaitlistEstimate, 120)
+		set("waitlist_estimate", nullStr(clip(*in.WaitlistEstimate, 120)))
 	}
 	if in.SortOrder != nil {
-		e.SortOrder = *in.SortOrder
+		set("sort_order", *in.SortOrder)
 	}
-	_, err = s.DB.Exec(`UPDATE campaign_entries SET status = ?, priority = ?, note = ?, next_action_at = ?, waitlist_position = ?, waitlist_estimate = ?, sort_order = ?, updated_at = ?
-		WHERE id = ? AND family_id = ?`,
-		e.Status, e.Priority, nullStr(e.Note), e.NextActionAt, e.WaitlistPosition, nullStr(e.WaitlistEstimate), e.SortOrder, s.now(), id, scope.FamilyID)
-	if err != nil {
-		return nil, err
+	if len(sets) > 0 {
+		set("updated_at", s.now())
+		args = append(args, id, scope.FamilyID)
+		if _, err := s.DB.Exec(`UPDATE campaign_entries SET `+strings.Join(sets, ", ")+` WHERE id = ? AND family_id = ?`, args...); err != nil {
+			return nil, err
+		}
 	}
 	return s.entry(scope.FamilyID, id)
 }
