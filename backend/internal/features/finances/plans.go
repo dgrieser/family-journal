@@ -261,7 +261,11 @@ func (s *Service) DeletePlan(scope services.AccessScope, id int64, deleteExpense
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	var receipts []int64
 	if deleteExpenses {
+		if err := tx.Select(&receipts, `SELECT receipt_file_id FROM expenses WHERE plan_id = ? AND family_id = ? AND receipt_file_id IS NOT NULL`, id, scope.FamilyID); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`DELETE FROM expenses WHERE plan_id = ? AND family_id = ?`, id, scope.FamilyID); err != nil {
 			return err
 		}
@@ -269,7 +273,16 @@ func (s *Service) DeletePlan(scope services.AccessScope, id int64, deleteExpense
 	if _, err := tx.Exec(`DELETE FROM expense_plans WHERE id = ? AND family_id = ?`, id, scope.FamilyID); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	// Receipts of deleted expenses are removed after the commit (file and row).
+	for _, fid := range receipts {
+		if err := s.d.Files.Delete(fid, scope.FamilyID); err != nil {
+			log.Printf("plan %d: delete receipt %d: %v", id, fid, err)
+		}
+	}
+	return nil
 }
 
 type duePlan struct {

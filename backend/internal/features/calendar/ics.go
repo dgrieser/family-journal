@@ -245,18 +245,28 @@ func parseICS(data []byte, loc *time.Location) ([]importedEvent, int, error) {
 		}
 		uid := propValue(&ve.ComponentBase, ics.ComponentPropertyUniqueId)
 		status := strings.ToUpper(propValue(&ve.ComponentBase, ics.ComponentPropertyStatus))
-		d, err := readEventData(&ve.ComponentBase, loc)
-		if err != nil {
-			skipped++
-			continue
-		}
 		if rid := ve.GetProperty(ics.ComponentPropertyRecurrenceId); rid != nil {
 			orig, _, err := parseICSTime(rid.Value, rid.ICalParameters, loc)
 			if err != nil || uid == "" {
 				skipped++
 				continue
 			}
-			overrides = append(overrides, override{uid: uid, original: orig, cancelled: status == "CANCELLED", data: *d})
+			// A cancelled override only needs its recurrence ID; it may lack DTSTART.
+			if status == "CANCELLED" {
+				overrides = append(overrides, override{uid: uid, original: orig, cancelled: true})
+				continue
+			}
+			d, err := readEventData(&ve.ComponentBase, loc)
+			if err != nil {
+				skipped++
+				continue
+			}
+			overrides = append(overrides, override{uid: uid, original: orig, data: *d})
+			continue
+		}
+		d, err := readEventData(&ve.ComponentBase, loc)
+		if err != nil {
+			skipped++
 			continue
 		}
 		if status == "CANCELLED" {
