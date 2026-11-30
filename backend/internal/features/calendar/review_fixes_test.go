@@ -199,3 +199,32 @@ func TestPendingConfirmationUsesExceptions(t *testing.T) {
 		t.Fatalf("pending %v - %v, want 10 December 15:00-16:30", got, end)
 	}
 }
+
+// Editing only the title of a moved occurrence with scope "all" keeps the series timing.
+func TestEditAllFromMovedOccurrenceKeepsTiming(t *testing.T) {
+	e := newEnv(t)
+	parent := e.member(e.family(""), models.MemberParent)
+	loc := parent.Location()
+	ev := mustCreate(t, e.svc, parent, EventInput{Title: "Kurs", Start: "2026-10-05T10:00", End: "2026-10-05T11:00", RRule: "FREQ=WEEKLY;COUNT=4"})
+	from, to := window(loc, 2026, 10, 1, 40)
+	occs, _ := e.svc.List(parent, from, to, ListFilter{})
+	day2 := occs[1].Start.In(loc).Format("2006-01-02")
+	if _, err := e.svc.Update(parent, ev.ID, EventInput{Title: "Kurs", Start: day2 + "T14:00", End: day2 + "T15:00",
+		Scope: ScopeThis, OccurrenceStart: occs[1].OccurrenceStart.Format(time.RFC3339)}); err != nil {
+		t.Fatal(err)
+	}
+	// The dialog sends the moved slot together with the original occurrence start.
+	if _, err := e.svc.Update(parent, ev.ID, EventInput{Title: "Kurs neu", Start: day2 + "T14:00", End: day2 + "T15:00", RRule: "FREQ=WEEKLY;COUNT=4",
+		Scope: ScopeAll, OccurrenceStart: occs[1].OccurrenceStart.Format(time.RFC3339)}); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := e.svc.List(parent, from, to, ListFilter{})
+	var got []string
+	for _, o := range list {
+		got = append(got, o.Start.In(loc).Format("01-02T15:04"))
+	}
+	want := []string{"10-05T10:00", "10-12T14:00", "10-19T10:00", "10-26T10:00"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("series timing changed:\n got %v\nwant %v", got, want)
+	}
+}

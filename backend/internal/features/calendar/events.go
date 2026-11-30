@@ -449,9 +449,30 @@ func (s *Service) updateAll(scope services.AccessScope, ev *Event, d *eventData,
 	}
 	start, end := d.Start, d.End
 	shifted := false
-	if ev.IsSeries() && d.RRule != nil && hasOcc && !occ.Equal(ev.StartsAt) {
+	// The edited occurrence may already be moved by an exception; time changes are
+	// measured against its effective start and end, not its original slot.
+	effStart, effEnd := occ, occ.Add(ev.EndsAt.Sub(ev.StartsAt))
+	if ev.IsSeries() && hasOcc {
+		excs, err := s.exceptionsFor([]int64{ev.ID})
+		if err != nil {
+			return err
+		}
+		for _, x := range excs[ev.ID] {
+			if x.OriginalStart.Equal(occ) && x.StartsAt != nil {
+				effStart = *x.StartsAt
+				if x.EndsAt != nil {
+					effEnd = *x.EndsAt
+				}
+			}
+		}
+	}
+	timeUnchanged := hasOcc && d.Start.Equal(effStart) && d.End.Equal(effEnd)
+	if ev.IsSeries() && d.RRule != nil && hasOcc && timeUnchanged {
+		// Metadata-only edit: the series keeps its own timing.
+		start, end = ev.StartsAt, ev.EndsAt
+	} else if ev.IsSeries() && d.RRule != nil && hasOcc && !(occ.Equal(ev.StartsAt) && effStart.Equal(occ)) {
 		// The client edited one occurrence: move the series start by the same change.
-		start = shiftLocal(ev.StartsAt, occ, d.Start, loc)
+		start = shiftLocal(ev.StartsAt, effStart, d.Start, loc)
 		if d.AllDay {
 			end = time.Date(start.In(loc).Year(), start.In(loc).Month(), start.In(loc).Day()+dayDiff(d.Start.In(loc), d.End.In(loc)), 0, 0, 0, 0, loc).UTC()
 		} else {
