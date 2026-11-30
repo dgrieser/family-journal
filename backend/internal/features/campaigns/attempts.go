@@ -234,7 +234,8 @@ func (s *Service) UpdateAttempt(scope services.AccessScope, id int64, in Attempt
 	if err := validateAttempt(&in, now); err != nil {
 		return nil, err
 	}
-	if !now.After(a.CreatedAt) {
+	// markEdited needs more than one second between creation and update.
+	if now.Sub(a.CreatedAt) <= 2*time.Second {
 		now = a.CreatedAt.Add(2 * time.Second)
 	}
 	_, err = s.DB.Exec(`UPDATE contact_attempts SET occurred_at = ?, channel = ?, direction = ?, used_value = ?, outcome = ?, spoken_with = ?, duration_minutes = ?, notes = ?, updated_at = ?

@@ -56,8 +56,76 @@ func (r *Repository) GetFamily(id int64) (*models.Family, error) {
 	return &f, nil
 }
 
+// UpdateFamily saves the settings. When the timezone changes, all-day events and their
+// exceptions are moved so they keep their calendar dates (they are stored as midnight
+// UTC instants of the family timezone).
 func (r *Repository) UpdateFamily(f *models.Family) error {
-	_, err := r.DB.Exec(`UPDATE families SET name = ?, timezone = ?, currency = ?, country = ?, subdivision = ?, llm_enabled = ?, updated_at = NOW() WHERE id = ?`,
+	var oldTZ string
+	if err := r.DB.Get(&oldTZ, `SELECT timezone FROM families WHERE id = ?`, f.ID); err != nil {
+		return err
+	}
+	if oldTZ == f.Timezone {
+		return r.updateFamilyRow(r.DB, f)
+	}
+	oldLoc, err1 := time.LoadLocation(oldTZ)
+	newLoc, err2 := time.LoadLocation(f.Timezone)
+	if err1 != nil || err2 != nil {
+		return r.updateFamilyRow(r.DB, f)
+	}
+	rebase := func(t time.Time) time.Time {
+		l := t.In(oldLoc)
+		return time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, newLoc).UTC()
+	}
+	tx, err := r.DB.Beginx()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := r.updateFamilyRow(tx, f); err != nil {
+		return err
+	}
+	var events []struct {
+		ID     int64     `db:"id"`
+		Starts time.Time `db:"starts_at"`
+		Ends   time.Time `db:"ends_at"`
+	}
+	if err := tx.Select(&events, `SELECT id, starts_at, ends_at FROM events WHERE family_id = ? AND all_day = TRUE FOR UPDATE`, f.ID); err != nil {
+		return err
+	}
+	for _, e := range events {
+		if _, err := tx.Exec(`UPDATE events SET starts_at = ?, ends_at = ? WHERE id = ?`, rebase(e.Starts), rebase(e.Ends), e.ID); err != nil {
+			return err
+		}
+	}
+	var excs []struct {
+		ID     int64      `db:"id"`
+		Orig   time.Time  `db:"original_start"`
+		Starts *time.Time `db:"starts_at"`
+		Ends   *time.Time `db:"ends_at"`
+	}
+	if err := tx.Select(&excs, `SELECT x.id, x.original_start, x.starts_at, x.ends_at FROM event_exceptions x
+		JOIN events e ON e.id = x.event_id WHERE e.family_id = ? AND e.all_day = TRUE FOR UPDATE`, f.ID); err != nil {
+		return err
+	}
+	for _, x := range excs {
+		var starts, ends *time.Time
+		if x.Starts != nil {
+			v := rebase(*x.Starts)
+			starts = &v
+		}
+		if x.Ends != nil {
+			v := rebase(*x.Ends)
+			ends = &v
+		}
+		if _, err := tx.Exec(`UPDATE event_exceptions SET original_start = ?, starts_at = ?, ends_at = ? WHERE id = ?`, rebase(x.Orig), starts, ends, x.ID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (r *Repository) updateFamilyRow(db sqlx.Execer, f *models.Family) error {
+	_, err := db.Exec(`UPDATE families SET name = ?, timezone = ?, currency = ?, country = ?, subdivision = ?, llm_enabled = ?, updated_at = NOW() WHERE id = ?`,
 		f.Name, f.Timezone, f.Currency, f.Country, f.Subdivision, f.LLMEnabled, f.ID)
 	return err
 }

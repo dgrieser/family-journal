@@ -167,3 +167,26 @@ func TestAcceptInviteMovesEmptyFamilyOnly(t *testing.T) {
 		t.Fatalf("accept with content err = %v", err)
 	}
 }
+
+func TestTimezoneChangeKeepsAllDayDates(t *testing.T) {
+	svc, repo := newMySQLService(t)
+	owner := activeUser(t, svc, repo, "tz@example.com")
+	scope, _ := svc.ResolveScope(owner)
+	// 2026-12-01 all-day in Europe/Berlin = 2026-11-30T23:00Z .. 2026-12-01T23:00Z.
+	if _, err := repo.DB.Exec(`INSERT INTO events (family_id, title, starts_at, ends_at, all_day, created_at, updated_at)
+		VALUES (?, 'Ganztag', '2026-11-30 23:00:00', '2026-12-01 23:00:00', TRUE, UTC_TIMESTAMP(), UTC_TIMESTAMP())`, scope.FamilyID); err != nil {
+		t.Fatal(err)
+	}
+	tz := "America/New_York"
+	if _, err := svc.UpdateFamily(scope, services.FamilyUpdate{Timezone: &tz}); err != nil {
+		t.Fatal(err)
+	}
+	var starts time.Time
+	if err := repo.DB.Get(&starts, `SELECT starts_at FROM events WHERE family_id = ?`, scope.FamilyID); err != nil {
+		t.Fatal(err)
+	}
+	ny, _ := time.LoadLocation(tz)
+	if got := starts.In(ny).Format("2006-01-02 15:04"); got != "2026-12-01 00:00" {
+		t.Fatalf("all-day start in new zone = %s, want 2026-12-01 00:00", got)
+	}
+}
