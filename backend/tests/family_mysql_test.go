@@ -177,12 +177,24 @@ func TestTimezoneChangeKeepsAllDayDates(t *testing.T) {
 		VALUES (?, 'Ganztag', '2026-11-30 23:00:00', '2026-12-01 23:00:00', TRUE, UTC_TIMESTAMP(), UTC_TIMESTAMP())`, scope.FamilyID); err != nil {
 		t.Fatal(err)
 	}
+	// A daily series ending 10.12. 23:59:59 Berlin time.
+	if _, err := repo.DB.Exec(`INSERT INTO events (family_id, title, starts_at, ends_at, all_day, rrule, created_at, updated_at)
+		VALUES (?, 'Serie', '2026-11-30 23:00:00', '2026-12-01 23:00:00', TRUE, 'FREQ=DAILY;UNTIL=20261210T225959Z', UTC_TIMESTAMP(), UTC_TIMESTAMP())`, scope.FamilyID); err != nil {
+		t.Fatal(err)
+	}
 	tz := "America/New_York"
 	if _, err := svc.UpdateFamily(scope, services.FamilyUpdate{Timezone: &tz}); err != nil {
 		t.Fatal(err)
 	}
+	var rule string
+	if err := repo.DB.Get(&rule, `SELECT rrule FROM events WHERE family_id = ? AND title = 'Serie'`, scope.FamilyID); err != nil {
+		t.Fatal(err)
+	}
+	if rule != "FREQ=DAILY;UNTIL=20261211T045959Z" {
+		t.Fatalf("rebased rule = %s", rule)
+	}
 	var starts time.Time
-	if err := repo.DB.Get(&starts, `SELECT starts_at FROM events WHERE family_id = ?`, scope.FamilyID); err != nil {
+	if err := repo.DB.Get(&starts, `SELECT starts_at FROM events WHERE family_id = ? AND title = 'Ganztag'`, scope.FamilyID); err != nil {
 		t.Fatal(err)
 	}
 	ny, _ := time.LoadLocation(tz)

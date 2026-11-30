@@ -88,12 +88,18 @@ func (r *Repository) UpdateFamily(f *models.Family) error {
 		ID     int64     `db:"id"`
 		Starts time.Time `db:"starts_at"`
 		Ends   time.Time `db:"ends_at"`
+		RRule  *string   `db:"rrule"`
 	}
-	if err := tx.Select(&events, `SELECT id, starts_at, ends_at FROM events WHERE family_id = ? AND all_day = TRUE FOR UPDATE`, f.ID); err != nil {
+	if err := tx.Select(&events, `SELECT id, starts_at, ends_at, rrule FROM events WHERE family_id = ? AND all_day = TRUE FOR UPDATE`, f.ID); err != nil {
 		return err
 	}
 	for _, e := range events {
-		if _, err := tx.Exec(`UPDATE events SET starts_at = ?, ends_at = ? WHERE id = ?`, rebase(e.Starts), rebase(e.Ends), e.ID); err != nil {
+		rrule := e.RRule
+		if rrule != nil {
+			v := rebaseUntil(*rrule, oldLoc, newLoc)
+			rrule = &v
+		}
+		if _, err := tx.Exec(`UPDATE events SET starts_at = ?, ends_at = ?, rrule = ? WHERE id = ?`, rebase(e.Starts), rebase(e.Ends), rrule, e.ID); err != nil {
 			return err
 		}
 	}
@@ -334,4 +340,24 @@ func familyIsEmpty(tx *sqlx.Tx, familyID, userID int64) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+// rebaseUntil keeps the local wall-clock time of a UTC UNTIL value when the zone
+// changes, so a series still ends on the same calendar day.
+func rebaseUntil(rrule string, oldLoc, newLoc *time.Location) string {
+	parts := strings.Split(rrule, ";")
+	for i, p := range parts {
+		if !strings.HasPrefix(strings.ToUpper(p), "UNTIL=") {
+			continue
+		}
+		v := p[len("UNTIL="):]
+		t, err := time.Parse("20060102T150405Z", v)
+		if err != nil {
+			continue // date-only or local UNTIL values carry no zone
+		}
+		l := t.In(oldLoc)
+		moved := time.Date(l.Year(), l.Month(), l.Day(), l.Hour(), l.Minute(), l.Second(), 0, newLoc).UTC()
+		parts[i] = "UNTIL=" + moved.Format("20060102T150405Z")
+	}
+	return strings.Join(parts, ";")
 }
