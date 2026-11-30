@@ -3,6 +3,7 @@
 package core
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -38,6 +39,29 @@ func Register(d *platform.Deps) {
 	d.API.Get("/journal/export.pdf", h.journalPDF)
 	d.API.Get("/journal/export.csv", h.journalCSV)
 	d.API.Get("/auth/export", h.gdprExport)
+
+	d.Scheduler.Register("files.orphans", 24*time.Hour, h.cleanupOrphanFiles)
+}
+
+// cleanupOrphanFiles removes event attachments whose event no longer exists. Events are
+// deleted from several features (calendar, campaigns, handovers); this job keeps the
+// file store consistent for all of them.
+func (h *handler) cleanupOrphanFiles(ctx context.Context, _ time.Time) error {
+	var rows []struct {
+		ID       int64 `db:"id"`
+		FamilyID int64 `db:"family_id"`
+	}
+	if err := h.d.DB.SelectContext(ctx, &rows, `SELECT f.id, f.family_id FROM files f
+		LEFT JOIN events e ON e.id = f.owner_id
+		WHERE f.owner_type = 'event' AND f.owner_id IS NOT NULL AND e.id IS NULL`); err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if err := h.d.Files.Delete(r.ID, r.FamilyID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (h *handler) features(c *fiber.Ctx) error {

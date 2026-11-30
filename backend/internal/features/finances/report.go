@@ -91,7 +91,8 @@ func (s *Service) loadPeriod(scope services.AccessScope, from, to time.Time) (*p
 	for _, m := range members {
 		ids[m] = true
 	}
-	for _, e := range p.expenses {
+	// Names for all exported expenses, including other currencies (the CSV lists them too).
+	for _, e := range all {
 		if e.PaidByUserID != nil {
 			ids[*e.PaidByUserID] = true
 		}

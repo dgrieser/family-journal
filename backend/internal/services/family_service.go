@@ -51,6 +51,9 @@ func (s *Service) ResolveScope(user *models.User) (AccessScope, error) {
 		if user.DisplayName != nil && *user.DisplayName != "" {
 			name = "Familie " + *user.DisplayName
 		}
+		if r := []rune(name); len(r) > 120 {
+			name = string(r[:120])
+		}
 		if _, err := s.Families.CreateFamilyWithOwner(name, user.ID); err != nil && !errors.Is(err, models.ErrDuplicate) {
 			return scope, err
 		}
