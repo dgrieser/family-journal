@@ -120,6 +120,22 @@ func TestFamilyInviteFlowAndIsolation(t *testing.T) {
 	if err := svc.UpdateMember(ownerScope, ownerMember.ID, models.MemberParent, nil); !errors.Is(err, services.ErrLastOwner) {
 		t.Fatalf("demote last owner err = %v", err)
 	}
+	// A deactivated second owner does not count: the last active owner still cannot leave.
+	if _, err := repo.DB.Exec(`UPDATE family_members SET role = 'owner' WHERE user_id = ?`, grandma.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.DB.Exec(`UPDATE users SET active = FALSE WHERE id = ?`, grandma.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.UpdateMember(ownerScope, ownerMember.ID, models.MemberParent, nil); !errors.Is(err, services.ErrLastOwner) {
+		t.Fatalf("demote last active owner err = %v", err)
+	}
+	if err := svc.RemoveMember(ownerScope, ownerMember.ID); !errors.Is(err, services.ErrLastOwner) {
+		t.Fatalf("last active owner left: %v", err)
+	}
+	if _, err := repo.DB.Exec(`UPDATE users SET active = TRUE WHERE id = ?`, grandma.ID); err != nil {
+		t.Fatal(err)
+	}
 	// Caregivers cannot manage members.
 	if err := svc.UpdateMember(gScope, ownerMember.ID, models.MemberViewer, nil); !errors.Is(err, services.ErrPermission) {
 		t.Fatalf("caregiver manage err = %v", err)

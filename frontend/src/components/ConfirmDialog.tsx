@@ -1,6 +1,7 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Trash2 } from 'lucide-react';
+import { isTopDialog } from '../lib/dialogs';
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -13,20 +14,23 @@ interface ConfirmDialogProps {
 
 export const ConfirmDialog = ({ open, onConfirm, onCancel, title, body, confirmLabel }: ConfirmDialogProps) => {
   const { t } = useTranslation();
+  const dialogId = useId();
 
   useEffect(() => {
     if (!open) return;
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCancel();
+      if (e.key !== 'Escape' || !isTopDialog(dialogId)) return;
+      e.stopImmediatePropagation();
+      onCancel();
     };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
-  }, [open, onCancel]);
+  }, [open, onCancel, dialogId]);
 
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" data-modal-id={dialogId} role="dialog" aria-modal="true">
       <div className="absolute inset-0 bg-black/30 backdrop-blur-sm" onClick={onCancel} />
       <div className="confirm-dialog-panel relative bg-white rounded-xl shadow-2xl border border-stone-200 p-6 w-full max-w-sm">
         <div className="flex gap-4 mb-6">

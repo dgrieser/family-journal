@@ -128,9 +128,9 @@ func (f *fakeRepo) AddMember(familyID, userID int64, role string, relationship *
 func (f *fakeRepo) UpdateMember(familyID, memberID int64, role string, relationship *string) error {
 	return nil
 }
-func (f *fakeRepo) RemoveMember(familyID, memberID int64) error { return nil }
-func (f *fakeRepo) CountOwners(familyID int64) (int, error)     { return 1, nil }
-func (f *fakeRepo) CreateInvite(inv *models.FamilyInvite) error { return nil }
+func (f *fakeRepo) RemoveMember(familyID, memberID int64) error                  { return nil }
+func (f *fakeRepo) CountOtherActiveOwners(familyID, memberID int64) (int, error) { return 0, nil }
+func (f *fakeRepo) CreateInvite(inv *models.FamilyInvite) error                  { return nil }
 func (f *fakeRepo) ListOpenInvites(familyID int64) ([]models.FamilyInvite, error) {
 	return nil, nil
 }

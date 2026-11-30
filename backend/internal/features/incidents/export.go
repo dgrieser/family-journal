@@ -89,10 +89,8 @@ func (s *Service) PDF(scope services.AccessScope, opts ExportOptions) ([]byte, e
 				doc.Small(label(locale, "original") + ":")
 				doc.Paragraph(inc.OriginalText)
 			}
-		} else {
-			if opts.WithOriginal {
-				doc.Small(label(locale, "factual_missing"))
-			}
+		} else if opts.WithOriginal {
+			doc.Small(label(locale, "factual_missing"))
 			doc.Paragraph(inc.OriginalText)
 		}
 		if inc.AttachmentCount > 0 {

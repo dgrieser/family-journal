@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import api from '../api';
+import { useAuthStore } from '../store';
 import type { Notification } from '../types';
 
 interface NotificationState {
@@ -10,13 +11,18 @@ interface NotificationState {
   markRead: (id?: number) => Promise<void>;
 }
 
+// Bumped when the user or family changes, so responses for the previous member are dropped.
+let identityVersion = 0;
+
 export const useNotificationStore = create<NotificationState>((set, get) => ({
   items: [],
   unread: 0,
   load: async () => {
+    if (!useAuthStore.getState().user?.family) return;
+    const version = identityVersion;
     try {
       const res = await api.get<{ items: Notification[]; unread: number }>('/notifications', { params: { limit: 50 } });
-      set({ items: res.data.items, unread: res.data.unread });
+      if (version === identityVersion) set({ items: res.data.items, unread: res.data.unread });
     } catch {
       /* keep old state */
     }
@@ -26,6 +32,12 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     await get().load();
   },
 }));
+
+useAuthStore.subscribe(({ user }, previous) => {
+  if (user?.id === previous.user?.id && user?.family?.id === previous.user?.family?.id) return;
+  identityVersion++;
+  useNotificationStore.setState({ items: [], unread: 0 });
+});
 
 /** Unread count, refreshed every 60 seconds and when the window gets focus. */
 export const useNotificationCount = () => {

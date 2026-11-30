@@ -393,11 +393,12 @@ func readEventData(cb *ics.ComponentBase, loc *time.Location) (*eventData, error
 		d.Visibility = "private"
 	}
 	if rr := propValue(cb, ics.ComponentPropertyRrule); rr != "" {
-		// A timed series repeats in the zone of its DTSTART (UTC or TZID); floating
-		// times and all-day series repeat in the family timezone.
+		// A timed series repeats in the zone of its DTSTART (UTC or TZID), even when it
+		// equals the family timezone today; floating times and all-day series repeat in
+		// the family timezone.
 		ruleLoc := loc
 		if !allDay {
-			if z := sourceZone(sp.Value, sp.ICalParameters); z != nil && z.String() != loc.String() {
+			if z := sourceZone(sp.Value, sp.ICalParameters); z != nil {
 				ruleLoc = z
 				name := z.String()
 				d.RRuleTZ = &name

@@ -653,3 +653,50 @@ func TestExternalCalendars(t *testing.T) {
 		t.Fatalf("events of a deleted calendar remain: %d", len(list))
 	}
 }
+
+// A family-visible external calendar keeps events marked CLASS:PRIVATE private.
+func TestExternalCalendarKeepsPrivateEvents(t *testing.T) {
+	const body = `BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Test//EN
+BEGIN:VEVENT
+UID:public@example.com
+DTSTAMP:20261101T000000Z
+DTSTART:20261203T080000Z
+DTEND:20261203T090000Z
+SUMMARY:Elternabend
+END:VEVENT
+BEGIN:VEVENT
+UID:private@example.com
+DTSTAMP:20261101T000000Z
+DTSTART:20261204T080000Z
+DTEND:20261204T090000Z
+CLASS:PRIVATE
+SUMMARY:Arzt
+END:VEVENT
+END:VCALENDAR
+`
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/calendar")
+		fmt.Fprint(w, strings.ReplaceAll(body, "\n", "\r\n"))
+	}))
+	defer srv.Close()
+
+	e := newEnv(t)
+	f := e.family("")
+	parent := e.member(f, models.MemberParent)
+	other := e.member(f, models.MemberParent)
+	e.svc.Fetch = srv.Client()
+	e.svc.CheckURL = func(raw string) (string, error) { return raw, nil }
+	if _, err := e.svc.CreateExternal(context.Background(), parent, ExternalInput{Name: "Privat", URL: srv.URL + "/cal.ics", Visibility: "family"}); err != nil {
+		t.Fatal(err)
+	}
+	from, to := window(parent.Location(), 2026, 12, 1, 30)
+	if list, _ := e.svc.List(parent, from, to, ListFilter{}); len(list) != 2 {
+		t.Fatalf("owner sees %d events, want 2", len(list))
+	}
+	list, _ := e.svc.List(other, from, to, ListFilter{})
+	if len(list) != 1 || list[0].Title != "Elternabend" {
+		t.Fatalf("other member sees %+v, want only the public event", list)
+	}
+}

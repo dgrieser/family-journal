@@ -24,7 +24,7 @@ import (
 // Known kinds; features may use other kinds as well. The UI lists these for preferences.
 var Kinds = []string{
 	"event.reminder", "event.confirmation", "campaign.followup", "todo.assigned", "todo.due",
-	"handover.reminder", "handover.new", "discussion.message", "document.new", "expense.new", "digest",
+	"handover.reminder", "handover.new", "discussion.message", "document.new", "expense.new",
 }
 
 // Message is one notification for one or more users.

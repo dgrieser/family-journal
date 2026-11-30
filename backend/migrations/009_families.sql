@@ -106,6 +106,19 @@ WHERE rn > 1;
 DELETE m FROM mentions m JOIN fj_mention_drop d ON d.id = m.id;
 UPDATE mentions m JOIN fj_person_merge pm ON pm.dup_id = m.person_id SET m.person_id = pm.keep_id;
 DROP TEMPORARY TABLE fj_mention_drop;
+-- Keep the descriptions of merged duplicates (they were private to their creator).
+CREATE TABLE merged_person_descriptions (
+  original_person_id BIGINT PRIMARY KEY,
+  person_id BIGINT NOT NULL,
+  created_by_user_id BIGINT NOT NULL,
+  description TEXT NOT NULL,
+  FOREIGN KEY (person_id) REFERENCES persons(id) ON DELETE CASCADE,
+  FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+INSERT INTO merged_person_descriptions (original_person_id, person_id, created_by_user_id, description)
+SELECT p.id, pm.keep_id, p.created_by_user_id, p.description
+FROM persons p JOIN fj_person_merge pm ON pm.dup_id = p.id
+WHERE p.description IS NOT NULL;
 DELETE p FROM persons p JOIN fj_person_merge pm ON pm.dup_id = p.id;
 DROP TEMPORARY TABLE fj_person_merge;
 

@@ -425,7 +425,10 @@ func (s *Service) storeExternal(calID, familyID, owner int64, color *string, vis
 			}
 			ref := externalRef(calID, uid)
 			ev.Data.Color = color
-			ev.Data.Visibility = visibility
+			// A private calendar makes all its events private; CLASS:PRIVATE events stay private.
+			if visibility == "private" {
+				ev.Data.Visibility = "private"
+			}
 			ev.Data.Category = nil
 			if id, ok := byRef[ref]; ok && !keep[id] {
 				d := ev.Data

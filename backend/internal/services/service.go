@@ -43,7 +43,7 @@ type FamilyRepository interface {
 	AddMember(familyID, userID int64, role string, relationship *string) error
 	UpdateMember(familyID, memberID int64, role string, relationship *string) error
 	RemoveMember(familyID, memberID int64) error
-	CountOwners(familyID int64) (int, error)
+	CountOtherActiveOwners(familyID, memberID int64) (int, error)
 	CreateInvite(inv *models.FamilyInvite) error
 	ListOpenInvites(familyID int64) ([]models.FamilyInvite, error)
 	GetInviteByTokenHash(hash string) (*models.FamilyInvite, error)

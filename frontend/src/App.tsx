@@ -61,6 +61,7 @@ function App() {
                 </AdminRoute>
               }
             />
+            <Route index element={featureRoutes.find((route) => route.index)?.element} />
             <Route path="*" element={<FeatureRoutes />} />
           </Route>
           <Route path="*" element={<Navigate to={APP_ROUTES.ROOT} replace />} />

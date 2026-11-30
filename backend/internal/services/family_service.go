@@ -143,11 +143,11 @@ func (s *Service) UpdateMember(scope AccessScope, memberID int64, role string, r
 		return err
 	}
 	if m.Role == models.MemberOwner && role != models.MemberOwner {
-		n, err := s.Families.CountOwners(scope.FamilyID)
+		n, err := s.Families.CountOtherActiveOwners(scope.FamilyID, memberID)
 		if err != nil {
 			return err
 		}
-		if n <= 1 {
+		if n == 0 {
 			return ErrLastOwner
 		}
 	}
@@ -166,11 +166,11 @@ func (s *Service) RemoveMember(scope AccessScope, memberID int64) error {
 		}
 	}
 	if m.Role == models.MemberOwner {
-		n, err := s.Families.CountOwners(scope.FamilyID)
+		n, err := s.Families.CountOtherActiveOwners(scope.FamilyID, memberID)
 		if err != nil {
 			return err
 		}
-		if n <= 1 {
+		if n == 0 {
 			return ErrLastOwner
 		}
 	}

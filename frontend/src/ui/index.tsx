@@ -6,6 +6,7 @@ import { useEffect, useId, type ButtonHTMLAttributes, type InputHTMLAttributes, 
 import { AlertCircle, CheckCircle, Info, Loader2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/cn';
+import { isTopDialog } from '../lib/dialogs';
 
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'success';
 type ButtonSize = 'sm' | 'md' | 'lg';
@@ -172,25 +173,36 @@ export const EmptyState = ({ icon, title, children, action }: { icon?: ReactNode
   </div>
 );
 
+let openModalCount = 0;
+let previousOverflow = '';
+
 export const Modal = ({ open, onClose, title, children, footer, size = 'md' }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode; size?: 'sm' | 'md' | 'lg' | 'xl' }) => {
   const { t } = useTranslation('common');
+  const modalId = useId();
   useEffect(() => {
     if (!open) return;
+    // Escape closes only the topmost dialog, not an editor below it.
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Escape' || !isTopDialog(modalId)) return;
+      e.stopImmediatePropagation();
+      onClose();
     };
     document.addEventListener('keydown', handler);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    if (openModalCount === 0) {
+      previousOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+    }
+    openModalCount++;
     return () => {
       document.removeEventListener('keydown', handler);
-      document.body.style.overflow = prev;
+      openModalCount--;
+      if (openModalCount === 0) document.body.style.overflow = previousOverflow;
     };
-  }, [open, onClose]);
+  }, [open, onClose, modalId]);
   if (!open) return null;
   const width = { sm: 'max-w-sm', md: 'max-w-lg', lg: 'max-w-2xl', xl: 'max-w-4xl' }[size];
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4" role="dialog" aria-modal="true">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4" data-modal-id={modalId} role="dialog" aria-modal="true">
       <div className="absolute inset-0 bg-black/30 backdrop-blur-sm" onClick={onClose} />
       <div className={cn('confirm-dialog-panel relative bg-white w-full rounded-t-xl sm:rounded-xl shadow-2xl border border-stone-200 flex flex-col max-h-[92vh]', width)}>
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-stone-100">

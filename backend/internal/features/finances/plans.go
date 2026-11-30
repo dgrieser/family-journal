@@ -390,8 +390,13 @@ func (s *Service) CleanupReceipts(ctx context.Context, now time.Time) error {
 		ID       int64 `db:"id"`
 		FamilyID int64 `db:"family_id"`
 	}
-	if err := s.db.SelectContext(ctx, &rows, `SELECT id, family_id FROM files WHERE owner_type = 'receipt' AND owner_id IS NULL AND created_at < ?`,
-		now.UTC().Add(-24*time.Hour)); err != nil {
+	// Reserve expired uploads before deletion, so a concurrent claimReceipt (which only
+	// accepts 'receipt' rows) cannot attach a file that is about to be deleted.
+	if _, err := s.db.ExecContext(ctx, `UPDATE files SET owner_type = 'expired_receipt'
+		WHERE owner_type = 'receipt' AND owner_id IS NULL AND created_at < ?`, now.UTC().Add(-24*time.Hour)); err != nil {
+		return err
+	}
+	if err := s.db.SelectContext(ctx, &rows, `SELECT id, family_id FROM files WHERE owner_type = 'expired_receipt' AND owner_id IS NULL`); err != nil {
 		return err
 	}
 	var errs []error

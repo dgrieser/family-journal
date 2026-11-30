@@ -26,6 +26,7 @@ var personalQueries = []struct{ name, query string }{
 	{"user", `SELECT id, email, role, active, display_name, locale, created_at, updated_at FROM users WHERE id = ?`},
 	{"family_membership", `SELECT fm.family_id, f.name AS family_name, fm.role, fm.relationship, fm.created_at FROM family_members fm JOIN families f ON f.id = fm.family_id WHERE fm.user_id = ?`},
 	{"posts", `SELECT id, date, text, created_at, updated_at FROM posts WHERE user_id = ? ORDER BY date`},
+	{"merged_person_descriptions", `SELECT m.person_id, p.name AS person_name, m.description FROM merged_person_descriptions m JOIN persons p ON p.id = m.person_id WHERE m.created_by_user_id = ?`},
 	{"comments", `SELECT id, post_id, text, created_at, updated_at FROM comments WHERE user_id = ? ORDER BY created_at`},
 	{"notifications", `SELECT kind, title, body, link, read_at, created_at FROM notifications WHERE user_id = ? AND hidden = FALSE ORDER BY created_at`},
 	{"notification_prefs", `SELECT kind, in_app, email FROM notification_prefs WHERE user_id = ?`},

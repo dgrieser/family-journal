@@ -205,10 +205,11 @@ func (r *Repository) withOwnerGuard(familyID, memberID int64, losesOwner bool, c
 	}
 	if role == models.MemberOwner && losesOwner {
 		var owners int
-		if err := tx.Get(&owners, `SELECT COUNT(*) FROM family_members WHERE family_id = ? AND role = 'owner'`, familyID); err != nil {
+		if err := tx.Get(&owners, `SELECT COUNT(*) FROM family_members fm JOIN users u ON u.id = fm.user_id
+			WHERE fm.family_id = ? AND fm.id <> ? AND fm.role = 'owner' AND u.active = TRUE`, familyID, memberID); err != nil {
 			return err
 		}
-		if owners <= 1 {
+		if owners == 0 {
 			return models.ErrLastOwner
 		}
 	}
@@ -218,9 +219,11 @@ func (r *Repository) withOwnerGuard(familyID, memberID int64, losesOwner bool, c
 	return tx.Commit()
 }
 
-func (r *Repository) CountOwners(familyID int64) (int, error) {
+// CountOtherActiveOwners counts owners other than the member whose account is active.
+func (r *Repository) CountOtherActiveOwners(familyID, memberID int64) (int, error) {
 	var n int
-	err := r.DB.Get(&n, `SELECT COUNT(*) FROM family_members WHERE family_id = ? AND role = 'owner'`, familyID)
+	err := r.DB.Get(&n, `SELECT COUNT(*) FROM family_members fm JOIN users u ON u.id = fm.user_id
+		WHERE fm.family_id = ? AND fm.id <> ? AND fm.role = 'owner' AND u.active = TRUE`, familyID, memberID)
 	return n, err
 }
 
