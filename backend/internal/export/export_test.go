@@ -39,6 +39,18 @@ func TestPDFSplitsRowsTallerThanAPage(t *testing.T) {
 	}
 }
 
+func TestPDFHandlesEmoji(t *testing.T) {
+	doc := NewPDF(Options{Title: "Emoji 😀", Locale: "de"})
+	doc.Meta([][2]string{{"Kind 👧", "Lena 🎉"}})
+	doc.Heading("Heute 😀")
+	doc.Paragraph("Schöner Tag 🌞")
+	doc.Small("klein 🙂")
+	doc.Table([]Column{{Header: "A 🅰", Width: 30}, {Header: "B"}}, [][]string{{"😀", "Text mit 🎈 Emoji"}})
+	if _, err := doc.Bytes(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCSVEscapesFormulas(t *testing.T) {
 	data, err := CSV([]string{"a", "b"}, [][]string{{"=1+1", "x;y"}}, ';')
 	if err != nil {

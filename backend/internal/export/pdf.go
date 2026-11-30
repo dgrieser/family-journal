@@ -105,11 +105,11 @@ func (d *PDF) contentWidth() float64 {
 
 func (d *PDF) title() {
 	d.pdf.SetFont(fontFamily, "B", 16)
-	d.pdf.MultiCell(0, 7, d.opts.Title, "", "L", false)
+	d.pdf.MultiCell(0, 7, clean(d.opts.Title), "", "L", false)
 	if d.opts.Subtitle != "" {
 		d.pdf.SetFont(fontFamily, "", 11)
 		d.pdf.SetTextColor(70, 70, 70)
-		d.pdf.MultiCell(0, 5.5, d.opts.Subtitle, "", "L", false)
+		d.pdf.MultiCell(0, 5.5, clean(d.opts.Subtitle), "", "L", false)
 		d.pdf.SetTextColor(0, 0, 0)
 	}
 	d.pdf.Ln(3)
@@ -119,14 +119,14 @@ func (d *PDF) title() {
 func (d *PDF) Heading(text string) {
 	d.pdf.Ln(2)
 	d.pdf.SetFont(fontFamily, "B", 11.5)
-	d.pdf.MultiCell(0, 6, text, "", "L", false)
+	d.pdf.MultiCell(0, 6, clean(text), "", "L", false)
 	d.pdf.Ln(1)
 }
 
 // Paragraph writes wrapped body text.
 func (d *PDF) Paragraph(text string) {
 	d.pdf.SetFont(fontFamily, "", 9.5)
-	d.pdf.MultiCell(0, lineHeight+0.4, text, "", "L", false)
+	d.pdf.MultiCell(0, lineHeight+0.4, clean(text), "", "L", false)
 	d.pdf.Ln(1.5)
 }
 
@@ -134,7 +134,7 @@ func (d *PDF) Paragraph(text string) {
 func (d *PDF) Small(text string) {
 	d.pdf.SetFont(fontFamily, "", 8)
 	d.pdf.SetTextColor(100, 100, 100)
-	d.pdf.MultiCell(0, 4, text, "", "L", false)
+	d.pdf.MultiCell(0, 4, clean(text), "", "L", false)
 	d.pdf.SetTextColor(0, 0, 0)
 	d.pdf.Ln(1)
 }
@@ -148,11 +148,11 @@ func (d *PDF) Meta(pairs [][2]string) {
 		}
 		y := d.pdf.GetY()
 		d.pdf.SetFont(fontFamily, "B", 9.5)
-		d.pdf.MultiCell(labelW, lineHeight+0.6, kv[0], "", "L", false)
+		d.pdf.MultiCell(labelW, lineHeight+0.6, clean(kv[0]), "", "L", false)
 		yAfterLabel := d.pdf.GetY()
 		d.pdf.SetXY(margin+labelW, y)
 		d.pdf.SetFont(fontFamily, "", 9.5)
-		d.pdf.MultiCell(d.contentWidth()-labelW, lineHeight+0.6, kv[1], "", "L", false)
+		d.pdf.MultiCell(d.contentWidth()-labelW, lineHeight+0.6, clean(kv[1]), "", "L", false)
 		if yAfterLabel > d.pdf.GetY() {
 			d.pdf.SetY(yAfterLabel)
 		}
@@ -277,6 +277,7 @@ func (d *PDF) resolveWidths(cols []Column) []float64 {
 
 // splitText wraps text to the width and keeps explicit line breaks.
 func (d *PDF) splitText(text string, width float64) []string {
+	text = clean(text)
 	var out []string
 	for _, para := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		if para == "" {
@@ -350,4 +351,21 @@ func sum(v []float64) float64 {
 		t += x
 	}
 	return t
+}
+
+// clean replaces characters the embedded UTF-8 font handling cannot render (fpdf only
+// supports the Basic Multilingual Plane, e.g. no emoji) and control characters, so
+// user text never breaks an export.
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\t':
+			return r
+		case r < 0x20 || r == 0x7f:
+			return -1
+		case r > 0xFFFF || (r >= 0xD800 && r <= 0xDFFF):
+			return '?'
+		}
+		return r
+	}, s)
 }

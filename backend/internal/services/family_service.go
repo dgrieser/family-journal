@@ -103,7 +103,7 @@ func (s *Service) UpdateFamily(scope AccessScope, upd FamilyUpdate) (*models.Fam
 	}
 	if upd.Currency != nil {
 		c := strings.ToUpper(strings.TrimSpace(*upd.Currency))
-		if len(c) != 3 {
+		if len(c) != 3 || strings.Trim(c, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") != "" {
 			return nil, ErrInvalidCurency
 		}
 		f.Currency = c
