@@ -83,8 +83,8 @@ func (s *Service) UpdatePreferences(userID int64, displayName *string, locale st
 	}
 	if displayName != nil {
 		trimmed := strings.TrimSpace(*displayName)
-		if len(trimmed) > 120 {
-			trimmed = trimmed[:120]
+		if r := []rune(trimmed); len(r) > 120 {
+			trimmed = string(r[:120])
 		}
 		if trimmed == "" {
 			displayName = nil

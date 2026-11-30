@@ -338,7 +338,7 @@ func (s *Service) syncExternal(ctx context.Context, id int64) error {
 		}
 		msg := truncate(cause.Error(), externalLimit)
 		_, _ = s.DB.Exec(`UPDATE external_calendars SET last_error = ?, last_sync_at = UTC_TIMESTAMP() WHERE id = ?`, msg, id)
-		return err
+		return cause // without the URL, so logs never contain calendar tokens
 	}
 	if notModified {
 		etag = cal.ETag

@@ -5,6 +5,8 @@ interface AsyncState<T> {
   data: T | null;
   loading: boolean;
   error: string | null;
+  /** Dependencies the data belongs to; data of other dependencies is never returned. */
+  key: string;
 }
 
 /**
@@ -13,7 +15,8 @@ interface AsyncState<T> {
  * reload() resolves when the new data has arrived.
  */
 export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]) {
-  const [state, setState] = useState<AsyncState<T>>({ data: null, loading: true, error: null });
+  const key = JSON.stringify(deps);
+  const [state, setState] = useState<AsyncState<T>>({ data: null, loading: true, error: null, key });
   const [version, setVersion] = useState(0);
   const waiting = useRef<(() => void)[]>([]);
 
@@ -27,12 +30,12 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]) {
     fn().then(
       (data) => {
         if (cancelled) return;
-        setState({ data, loading: false, error: null });
+        setState({ data, loading: false, error: null, key });
         flush();
       },
       (err: unknown) => {
         if (cancelled) return;
-        setState((s) => ({ ...s, loading: false, error: extractError(err, 'Error') }));
+        setState((s) => ({ ...s, data: s.key === key ? s.data : null, loading: false, error: extractError(err, 'Error'), key }));
         flush();
       },
     );
@@ -55,5 +58,7 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]) {
 
   const setData = useCallback((data: T | null) => setState((s) => ({ ...s, data })), []);
 
-  return { data: state.data, loading: state.loading, error: state.error, reload, setData };
+  // After a dependency change, stale data of the previous request is hidden until the new data arrives.
+  const current = state.key === key;
+  return { data: current ? state.data : null, loading: state.loading || !current, error: current ? state.error : null, reload, setData };
 }
