@@ -8,7 +8,7 @@ import type { PaginatedResponse, Post } from '../../types';
 import { userName } from '../../types';
 import { Badge, Card, Checkbox, Modal } from '../../ui';
 import { useAsync } from '../../lib/useAsync';
-import { formatDateTime, formatDayShort, formatRelative, formatTime } from '../../lib/format';
+import { formatDateTime, formatDayShort, formatRelative, formatTime, todayISO } from '../../lib/format';
 
 type TileId = 'events' | 'campaigns' | 'timetable' | 'todos' | 'handover' | 'discussions' | 'journal';
 const ALL_TILES: TileId[] = ['campaigns', 'events', 'timetable', 'todos', 'handover', 'discussions', 'journal'];
@@ -105,11 +105,12 @@ export const Dashboard = () => {
   const [hidden, setHidden] = useState<TileId[]>(readHidden);
   const [customize, setCustomize] = useState(false);
 
+  // Date-only bounds are read in the family timezone by the API.
   const range = useMemo(() => {
-    const from = new Date();
-    from.setHours(0, 0, 0, 0);
-    const to = new Date(from.getTime() + 8 * 24 * 3600 * 1000);
-    return { from: from.toISOString(), to: to.toISOString() };
+    const from = todayISO();
+    const to = new Date(`${from}T00:00:00Z`);
+    to.setUTCDate(to.getUTCDate() + 8);
+    return { from, to: to.toISOString().slice(0, 10) };
   }, []);
 
   const data = useAsync(async () => {

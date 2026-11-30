@@ -56,6 +56,8 @@ SELECT 'Familie', NOW(), NOW() FROM DUAL WHERE EXISTS (SELECT 1 FROM users);
 
 SET @fj_family := (SELECT MIN(id) FROM families);
 SET @fj_owner := COALESCE(
+  (SELECT MIN(id) FROM users WHERE role = 'admin' AND active = TRUE),
+  (SELECT MIN(id) FROM users WHERE active = TRUE),
   (SELECT MIN(id) FROM users WHERE role = 'admin'),
   (SELECT MIN(id) FROM users)
 );
