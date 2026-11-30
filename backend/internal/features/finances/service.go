@@ -497,7 +497,7 @@ func (s *Service) CreateExpense(scope services.AccessScope, in ExpenseInput) (*E
 		return nil, err
 	}
 	if in.ReceiptFileID != nil {
-		if _, err := tx.Exec(`UPDATE files SET owner_id = ? WHERE id = ? AND family_id = ?`, id, *in.ReceiptFileID, scope.FamilyID); err != nil {
+		if err := claimReceipt(tx, scope.FamilyID, *in.ReceiptFileID, id); err != nil {
 			return nil, err
 		}
 	}
@@ -543,7 +543,7 @@ func (s *Service) UpdateExpense(scope services.AccessScope, id int64, in Expense
 		return nil, err
 	}
 	if in.ReceiptFileID != nil {
-		if _, err := tx.Exec(`UPDATE files SET owner_id = ? WHERE id = ? AND family_id = ?`, id, *in.ReceiptFileID, scope.FamilyID); err != nil {
+		if err := claimReceipt(tx, scope.FamilyID, *in.ReceiptFileID, id); err != nil {
 			return nil, err
 		}
 	}
@@ -618,4 +618,21 @@ func (s *Service) notifyNew(scope services.AccessScope, e *Expense) {
 			DedupeKey: fmt.Sprintf("expense.new:%d", e.ID),
 		})
 	}
+}
+
+// claimReceipt links a receipt to an expense inside the transaction. The row lock makes
+// sure two expenses can never claim the same receipt.
+func claimReceipt(tx *sqlx.Tx, familyID, fileID, expenseID int64) error {
+	var owner sql.NullInt64
+	if err := tx.Get(&owner, `SELECT owner_id FROM files WHERE id = ? AND family_id = ? AND owner_type = 'receipt' FOR UPDATE`, fileID, familyID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return httpx.Invalid("invalid receipt")
+		}
+		return err
+	}
+	if owner.Valid && owner.Int64 != expenseID {
+		return httpx.Invalid("receipt already belongs to another expense")
+	}
+	_, err := tx.Exec(`UPDATE files SET owner_id = ? WHERE id = ? AND family_id = ?`, expenseID, fileID, familyID)
+	return err
 }

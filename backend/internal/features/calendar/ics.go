@@ -339,8 +339,15 @@ func readEventData(cb *ics.ComponentBase, loc *time.Location) (*eventData, error
 		if err != nil {
 			return nil, err
 		}
-		l := start.In(loc)
-		end = time.Date(l.Year(), l.Month(), l.Day()+days, l.Hour(), l.Minute(), l.Second(), 0, loc).Add(d).UTC()
+		// Calendar days count in the DTSTART zone (UTC for "Z", the TZID, else the family zone).
+		zone := loc
+		if strings.HasSuffix(strings.TrimSpace(sp.Value), "Z") {
+			zone = time.UTC
+		} else if z := tzidZone(sp.ICalParameters); z != nil && !allDay {
+			zone = z
+		}
+		l := start.In(zone)
+		end = time.Date(l.Year(), l.Month(), l.Day()+days, l.Hour(), l.Minute(), l.Second(), 0, zone).Add(d).UTC()
 	} else if allDay {
 		l := start.In(loc)
 		end = time.Date(l.Year(), l.Month(), l.Day()+1, 0, 0, 0, 0, loc).UTC()
