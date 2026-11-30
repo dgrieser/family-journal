@@ -13,6 +13,12 @@ export interface Repeat {
   count: number;
   /** The stored rule uses parts the editor cannot show; it is kept unless the user changes the series. */
   custom: string | null;
+  /**
+   * The stored rule as loaded. It is sent back unchanged until a recurrence control is
+   * touched, so exact values the editor cannot show (for example an UNTIL one second
+   * before a split occurrence) survive unrelated edits.
+   */
+  original: string | null;
 }
 
 export const WEEKDAYS = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'] as const;
@@ -20,7 +26,7 @@ const JS_TO_RRULE = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
 
 export const weekdayCode = (date: string) => JS_TO_RRULE[weekdayOf(date)];
 
-export const emptyRepeat = (startDate: string): Repeat => ({ freq: 'none', interval: 1, byday: [weekdayCode(startDate)], end: 'never', until: '', count: 10, custom: null });
+export const emptyRepeat = (startDate: string): Repeat => ({ freq: 'none', interval: 1, byday: [weekdayCode(startDate)], end: 'never', until: '', count: 10, custom: null, original: null });
 
 const KNOWN = new Set(['FREQ', 'INTERVAL', 'BYDAY', 'UNTIL', 'COUNT', 'WKST']);
 
@@ -35,6 +41,7 @@ const untilToDate = (v: string) => {
 export const parseRRule = (rrule: string | null, startDate: string): Repeat => {
   const r = emptyRepeat(startDate);
   if (!rrule) return r;
+  r.original = rrule;
   const parts = Object.fromEntries(
     rrule
       .replace(/^RRULE:/, '')
@@ -63,9 +70,10 @@ export const parseRRule = (rrule: string | null, startDate: string): Repeat => {
   return r;
 };
 
-/** RRULE for the API ("" = no series). UNTIL is a date; the server reads it as the end of that day. */
+/** RRULE for the API ("" = no series). A rebuilt UNTIL is a date; the server reads it as the end of that day. */
 export const buildRRule = (r: Repeat): string => {
   if (r.custom) return r.custom;
+  if (r.original !== null) return r.original;
   if (r.freq === 'none') return '';
   const parts = [`FREQ=${r.freq}`];
   if (r.interval > 1) parts.push(`INTERVAL=${Math.min(Math.max(1, Math.round(r.interval)), 1000)}`);

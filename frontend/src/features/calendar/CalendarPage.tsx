@@ -63,6 +63,20 @@ const FilterChip = ({ active, onClick, children, color }: { active: boolean; onC
   </button>
 );
 
+/**
+ * Loads an event for the dialog. With a date (YYYY-MM-DD in the family timezone) the
+ * occurrence of that day is resolved, so a link to a later occurrence of a series edits
+ * that one and not the first; without a match the series master is returned.
+ */
+const resolveOccurrence = async (eventId: number, date?: string): Promise<Occurrence> => {
+  if (date) {
+    const items = await calendarApi.list({ from: date, to: addDays(date, 1) });
+    const occurrence = items.find((o) => o.id === eventId);
+    if (occurrence) return occurrence;
+  }
+  return calendarApi.get(eventId);
+};
+
 interface MovePrompt {
   occurrence: Occurrence;
   input: EventInput;
@@ -137,27 +151,29 @@ export const CalendarPage = () => {
       .catch(() => setHolidays([]));
   }, [range, showHolidays, holidaysEnabled, i18n.language]);
 
+  const openEvent = useCallback(
+    (eventId: number, date?: string) => {
+      resolveOccurrence(eventId, date)
+        .then((occurrence) => setDraft({ key: Date.now(), draft: { occurrence } }))
+        .catch((err: unknown) => setError(extractError(err, tc('error'))));
+    },
+    [tc],
+  );
+
   // Deep link from notifications: /calendar?date=YYYY-MM-DD&event=ID
   useEffect(() => {
-    const date = params.get('date');
+    const raw = params.get('date');
     const eventId = Number(params.get('event'));
-    if (!date && !eventId) return;
-    if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) calRef.current?.getApi().gotoDate(date);
+    if (!raw && !eventId) return;
+    const date = raw && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : undefined;
+    if (date) calRef.current?.getApi().gotoDate(date);
     if (eventId > 0) {
-      calendarApi
-        .get(eventId)
-        .then((ev) => setDraft({ key: Date.now(), draft: { occurrence: ev } }))
+      resolveOccurrence(eventId, date)
+        .then((occurrence) => setDraft({ key: Date.now(), draft: { occurrence } }))
         .catch((err: unknown) => setError(extractError(err, tc('error'))));
     }
     setParams({}, { replace: true });
   }, [params, setParams, tc]);
-
-  const openEvent = (eventId: number) => {
-    calendarApi
-      .get(eventId)
-      .then((ev) => setDraft({ key: Date.now(), draft: { occurrence: ev } }))
-      .catch((err: unknown) => setError(extractError(err, tc('error'))));
-  };
 
   const fcEvents = useMemo<FcEventInput[]>(() => {
     const list: FcEventInput[] = occurrences.map((o) => {
@@ -292,7 +308,7 @@ export const CalendarPage = () => {
           {error}
         </Alert>
       )}
-      <PendingConfirmations items={pending} onChanged={reload} onOpen={openEvent} onError={setError} />
+      <PendingConfirmations items={pending} onChanged={reload} onOpen={(id, start) => openEvent(id, wallDate(start))} onError={setError} />
 
       <div className="flex flex-wrap items-center gap-2 mb-3">
         <div className="flex items-center gap-1">

@@ -14,7 +14,7 @@ export const PendingConfirmations = ({
 }: {
   items: PendingConfirmation[];
   onChanged: () => void;
-  onOpen: (eventId: number) => void;
+  onOpen: (eventId: number, start: string) => void;
   onError: (msg: string) => void;
 }) => {
   const { t } = useTranslation('calendar');
@@ -28,7 +28,7 @@ export const PendingConfirmations = ({
       <ul className="flex flex-col gap-3">
         {items.map((p) => (
           <li key={p.event_id} className="rounded-md border border-amber-200 bg-white p-3">
-            <button type="button" className="text-left w-full mb-2" onClick={() => onOpen(p.event_id)}>
+            <button type="button" className="text-left w-full mb-2" onClick={() => onOpen(p.event_id, p.start)}>
               <span className="block text-sm font-medium text-stone-900">{p.title}</span>
               <span className="block text-xs text-stone-500">
                 {p.all_day ? formatDate(p.start) : formatDateTime(p.start)}

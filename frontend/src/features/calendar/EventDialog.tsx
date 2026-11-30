@@ -168,7 +168,7 @@ export const EventDialog = ({
   const originalRule = occ?.rrule ?? '';
   const ruleChanged = buildRRule(form.repeat) !== originalRule;
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => ({ ...f, [key]: value }));
-  const setRepeat = (patch: Partial<Repeat>) => setForm((f) => ({ ...f, repeat: { ...f.repeat, ...patch, custom: null } }));
+  const setRepeat = (patch: Partial<Repeat>) => setForm((f) => ({ ...f, repeat: { ...f.repeat, ...patch, custom: null, original: null } }));
 
   const changeStartDate = (v: string) => {
     if (!v) return;
