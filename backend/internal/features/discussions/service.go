@@ -477,9 +477,16 @@ func (s *Service) Close(scope services.AccessScope, id int64, note string) (*Det
 		return nil, httpx.Invalid("the discussion is already closed")
 	}
 	eventID, err := s.changeStatus(scope, id, func(tx *sqlx.Tx) error {
-		_, err := tx.Exec(`UPDATE discussions SET status = 'closed', result_note = ?, closed_by = ?, closed_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
+		res, err := tx.Exec(`UPDATE discussions SET status = 'closed', result_note = ?, closed_by = ?, closed_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
 			WHERE id = ? AND family_id = ? AND status = 'open'`, note, scope.UserID, id, scope.FamilyID)
-		return err
+		if err != nil {
+			return err
+		}
+		// Another member changed the status first: record nothing, notify nobody.
+		if n, _ := res.RowsAffected(); n == 0 {
+			return httpx.Invalid("the discussion is already closed")
+		}
+		return nil
 	}, KindClosed, note)
 	if err != nil {
 		return nil, err
@@ -501,9 +508,16 @@ func (s *Service) Reopen(scope services.AccessScope, id int64) (*Detail, error) 
 		return nil, httpx.Invalid("the discussion is already open")
 	}
 	eventID, err := s.changeStatus(scope, id, func(tx *sqlx.Tx) error {
-		_, err := tx.Exec(`UPDATE discussions SET status = 'open', result_note = NULL, closed_by = NULL, closed_at = NULL, updated_at = UTC_TIMESTAMP()
+		res, err := tx.Exec(`UPDATE discussions SET status = 'open', result_note = NULL, closed_by = NULL, closed_at = NULL, updated_at = UTC_TIMESTAMP()
 			WHERE id = ? AND family_id = ? AND status = 'closed'`, id, scope.FamilyID)
-		return err
+		if err != nil {
+			return err
+		}
+		// Another member changed the status first: record nothing, notify nobody.
+		if n, _ := res.RowsAffected(); n == 0 {
+			return httpx.Invalid("the discussion is already open")
+		}
+		return nil
 	}, KindReopened, "")
 	if err != nil {
 		return nil, err
