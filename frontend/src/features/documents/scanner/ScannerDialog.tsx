@@ -11,6 +11,8 @@ import { applyFilter, defaultQuad, isValidQuad, outputSize, warp, type Quad } fr
 
 /** Longest side of the working copy of a photo (keeps memory and warp time low). */
 const MAX_SOURCE = 2400;
+/** Same limit as MaxScanPages in the backend. */
+const MAX_SCAN_PAGES = 40;
 
 interface Page {
   id: string;
@@ -92,7 +94,12 @@ export const ScannerDialog = ({ folders, folderId, onClose, onDone }: { folders:
   const [error, setError] = useState<string | null>(null);
 
   const addFiles = async (list: FileList | null) => {
-    if (!list?.length) return;
+    if (!list?.length || busy) return;
+    // The server accepts at most MAX_SCAN_PAGES pages; do not process more.
+    if (pages.length + list.length > MAX_SCAN_PAGES) {
+      setError(t('scan_too_many', { max: MAX_SCAN_PAGES }));
+      return;
+    }
     setBusy(true);
     setError(null);
     try {

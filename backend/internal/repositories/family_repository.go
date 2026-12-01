@@ -60,29 +60,28 @@ func (r *Repository) GetFamily(id int64) (*models.Family, error) {
 // exceptions are moved so they keep their calendar dates (they are stored as midnight
 // UTC instants of the family timezone).
 func (r *Repository) UpdateFamily(f *models.Family) error {
-	var oldTZ string
-	if err := r.DB.Get(&oldTZ, `SELECT timezone FROM families WHERE id = ?`, f.ID); err != nil {
-		return err
-	}
-	if oldTZ == f.Timezone {
-		return r.updateFamilyRow(r.DB, f)
-	}
-	oldLoc, err1 := time.LoadLocation(oldTZ)
-	newLoc, err2 := time.LoadLocation(f.Timezone)
-	if err1 != nil || err2 != nil {
-		return r.updateFamilyRow(r.DB, f)
-	}
-	rebase := func(t time.Time) time.Time {
-		l := t.In(oldLoc)
-		return time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, newLoc).UTC()
-	}
+	// The family row stays locked until commit, so concurrent timezone changes each
+	// rebase from the zone the other one stored.
 	tx, err := r.DB.Beginx()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	var oldTZ string
+	if err := tx.Get(&oldTZ, `SELECT timezone FROM families WHERE id = ? FOR UPDATE`, f.ID); err != nil {
+		return err
+	}
 	if err := r.updateFamilyRow(tx, f); err != nil {
 		return err
+	}
+	oldLoc, err1 := time.LoadLocation(oldTZ)
+	newLoc, err2 := time.LoadLocation(f.Timezone)
+	if oldTZ == f.Timezone || err1 != nil || err2 != nil {
+		return tx.Commit()
+	}
+	rebase := func(t time.Time) time.Time {
+		l := t.In(oldLoc)
+		return time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, newLoc).UTC()
 	}
 	var events []struct {
 		ID     int64     `db:"id"`
@@ -287,6 +286,12 @@ func (r *Repository) AcceptInvite(inviteID, familyID, userID int64, role string,
 	if err == nil {
 		if current.FamilyID == familyID {
 			return models.ErrDuplicate
+		}
+		// Lock the old family: a member joining it at the same time (the insert takes a
+		// shared lock on this row) either waits and fails, or is seen by the check below.
+		var lockedID int64
+		if err := tx.Get(&lockedID, `SELECT id FROM families WHERE id = ? FOR UPDATE`, current.FamilyID); err != nil {
+			return err
 		}
 		empty, err := familyIsEmpty(tx, current.FamilyID, userID)
 		if err != nil {

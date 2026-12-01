@@ -1,11 +1,14 @@
-# Share links, iCal feeds and invitations carry bearer tokens in the URL path.
-# Log those paths (and referers pointing at them) with the token replaced.
+# Share links, iCal feeds and invitations carry bearer tokens in the URL path, and the
+# login and registration pages carry invitation tokens in the query string. Log those
+# addresses (and referers pointing at them) with the token or query removed.
 map $request_uri $fj_safe_uri {
   "~^(?<fj_pre>(?:/api/v1/public/(?:share|ical)|/api/v1/invites|/s|/invite)/)[^/?#]+(?<fj_rest>.*)$" "${fj_pre}[redacted]${fj_rest}";
+  "~*^(?<fj_auth>/auth/(?:login|register)/?)[?]" "${fj_auth}?[redacted]";
   default $request_uri;
 }
 map $http_referer $fj_safe_referer {
   "~^(?<fj_rpre>https?://[^/]+(?:/api/v1/public/(?:share|ical)|/api/v1/invites|/s|/invite)/)[^/?#]+(?<fj_rrest>.*)$" "${fj_rpre}[redacted]${fj_rrest}";
+  "~*^(?<fj_auth_ref>https?://[^/]+/auth/(?:login|register)/?)[?]" "${fj_auth_ref}?[redacted]";
   default $http_referer;
 }
 log_format fj_redacted '$remote_addr - $remote_user [$time_local] "$request_method $fj_safe_uri $server_protocol" '

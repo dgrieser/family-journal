@@ -521,3 +521,44 @@ func TestExpensePageTotalsCoverWholeFilter(t *testing.T) {
 		t.Fatalf("empty page: %+v %v", empty, err)
 	}
 }
+
+func TestEditKeepsHistoricSplitAndPayer(t *testing.T) {
+	f := newFixture(t)
+	clara := addMember(t, f.db, f.owner.Family, "parent", "Clara")
+	byClara, err := f.s.CreateExpense(clara, ExpenseInput{Title: "Von Clara", AmountCents: 3000, SpentOn: "2026-10-02", SplitMode: SplitEqual})
+	if err != nil || len(byClara.Shares) != 3 {
+		t.Fatalf("three-way split: %+v %v", byClara, err)
+	}
+	custom, err := f.s.CreateExpense(f.owner, ExpenseInput{Title: "Custom", AmountCents: 1000, SpentOn: "2026-10-03", SplitMode: SplitCustom,
+		Shares: []Share{{UserID: f.owner.UserID, BasisPoints: 5000}, {UserID: clara.UserID, BasisPoints: 5000}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Clara becomes a caregiver, and a new parent joins.
+	if _, err := f.db.Exec(`UPDATE family_members SET role = 'caregiver' WHERE user_id = ?`, clara.UserID); err != nil {
+		t.Fatal(err)
+	}
+	addMember(t, f.db, f.owner.Family, "parent", "Dora")
+
+	notes := "nur Notiz"
+	upd, err := f.s.UpdateExpense(f.owner, byClara.ID, ExpenseInput{Title: "Von Clara", AmountCents: 3000, SpentOn: "2026-10-02",
+		PaidByUserID: &clara.UserID, SplitMode: SplitEqual, Notes: &notes})
+	if err != nil {
+		t.Fatalf("note edit with former payer rejected: %v", err)
+	}
+	if len(upd.Shares) != 3 {
+		t.Fatalf("equal split redistributed: %+v", upd.Shares)
+	}
+	for _, sh := range upd.Shares {
+		if sh.UserID != f.owner.UserID && sh.UserID != clara.UserID && sh.UserID != f.parent.UserID {
+			t.Fatalf("new member got a share of a past expense: %+v", upd.Shares)
+		}
+	}
+	if _, err := f.s.UpdateExpense(f.owner, custom.ID, ExpenseInput{Title: "Custom", AmountCents: 1200, SpentOn: "2026-10-03", SplitMode: SplitCustom,
+		Shares: []Share{{UserID: f.owner.UserID, BasisPoints: 5000}, {UserID: clara.UserID, BasisPoints: 5000}}}); err != nil {
+		t.Fatalf("stored custom share rejected: %v", err)
+	}
+	if _, err := f.s.CreateExpense(f.owner, ExpenseInput{Title: "x", AmountCents: 100, SpentOn: "2026-11-01", PaidByUserID: &clara.UserID}); err == nil {
+		t.Fatal("caregiver accepted as payer of a new expense")
+	}
+}

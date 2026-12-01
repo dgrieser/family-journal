@@ -52,7 +52,8 @@ ALTER TABLE users
   ADD COLUMN locale VARCHAR(8) NOT NULL DEFAULT 'de';
 
 INSERT INTO families (name, created_at, updated_at)
-SELECT 'Familie', NOW(), NOW() FROM DUAL WHERE EXISTS (SELECT 1 FROM users);
+SELECT 'Familie', NOW(), NOW() FROM DUAL
+WHERE EXISTS (SELECT 1 FROM users) OR EXISTS (SELECT 1 FROM hashtags);
 
 SET @fj_family := (SELECT MIN(id) FROM families);
 SET @fj_owner := COALESCE(

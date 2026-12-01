@@ -110,7 +110,10 @@ func (s *Service) loadProtocol(scope services.AccessScope, campaignID int64, fro
 	if err := s.DB.Get(&p.contacts, `SELECT COUNT(*) FROM campaign_entries WHERE campaign_id = ? AND family_id = ?`, campaignID, scope.FamilyID); err != nil {
 		return nil, err
 	}
-	p.birthDate = s.childBirthDate(scope.FamilyID, c.PersonID)
+	// The birth date is child data: only members who may read it get it in the export.
+	if scope.Can(services.CapChildRead) || scope.Can(services.CapChildEmergency) {
+		p.birthDate = s.childBirthDate(scope.FamilyID, c.PersonID)
+	}
 	return p, nil
 }
 

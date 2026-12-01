@@ -485,8 +485,19 @@ func (s *Service) validateExpense(scope services.AccessScope, in ExpenseInput, o
 	if in.PaidByUserID != nil {
 		v.payer = *in.PaidByUserID
 	}
-	if !slices.Contains(members, v.payer) {
+	// The stored payer stays allowed even after a role change or leaving the family.
+	previousPayer := old != nil && old.PaidByUserID != nil && v.payer == *old.PaidByUserID
+	if !previousPayer && !slices.Contains(members, v.payer) {
 		return v, httpx.Invalid("the payer must be an owner or parent of the family")
+	}
+	// A custom split may keep its stored members; an equal split is only computed
+	// from the current members (UpdateExpense keeps stored equal shares).
+	if old != nil && in.SplitMode == SplitCustom {
+		for _, sh := range old.Shares {
+			if sh.UserID > 0 && !slices.Contains(members, sh.UserID) {
+				members = append(members, sh.UserID)
+			}
+		}
 	}
 	if err := s.checkPerson(scope.FamilyID, in.PersonID); err != nil {
 		return v, err
@@ -612,14 +623,22 @@ func (s *Service) UpdateExpense(scope services.AccessScope, id int64, in Expense
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	var storedMode string
+	if err := tx.Get(&storedMode, `SELECT split_mode FROM expenses WHERE id = ? AND family_id = ? FOR UPDATE`, id, scope.FamilyID); err != nil {
+		return nil, err
+	}
 	if _, err := tx.Exec(`UPDATE expenses SET person_id = ?, category_id = ?, title = ?, amount_cents = ?, currency = ?, spent_on = ?,
 			paid_by_user_id = ?, split_mode = ?, notes = ?, receipt_file_id = ?, updated_at = UTC_TIMESTAMP()
 		WHERE id = ? AND family_id = ?`, in.PersonID, in.CategoryID, v.title, in.AmountCents, v.currency, v.spentOn.Format("2006-01-02"),
 		v.payer, v.mode, v.notes, in.ReceiptFileID, id, scope.FamilyID); err != nil {
 		return nil, err
 	}
-	if err := insertShares(tx, id, v.shares); err != nil {
-		return nil, err
+	// An equal split stays with the members it was booked for: members who joined or
+	// left since do not change past expenses.
+	if storedMode != SplitEqual || v.mode != SplitEqual {
+		if err := insertShares(tx, id, v.shares); err != nil {
+			return nil, err
+		}
 	}
 	if in.ReceiptFileID != nil {
 		if err := claimReceipt(tx, scope.FamilyID, *in.ReceiptFileID, id); err != nil {

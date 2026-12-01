@@ -133,6 +133,7 @@ export const OutcomeSheet = ({
   };
 
   const save = async (goNext: boolean) => {
+    if (!locked && !defaults.data) return;
     if (!outcome) {
       setError(t('outcome_required'));
       return;
@@ -150,6 +151,7 @@ export const OutcomeSheet = ({
         const { attempt } = await campaignsApi.logAttempt(target.entryId, {
         channel,
         outcome,
+        direction: outcome === 'reply_received' ? 'inbound' : 'outbound',
         used_value: usedValue,
         spoken_with: spokenWith,
         notes,
@@ -210,8 +212,19 @@ export const OutcomeSheet = ({
       <div className="space-y-5">
         {error && <Alert tone="error">{error}</Alert>}
         {locked && <Alert tone="info">{t('attempt_saved_retry')}</Alert>}
+        {/* Without the defaults an outcome would save an empty next action. */}
+        {!locked && defaults.error && !defaults.data && (
+          <Alert tone="error">
+            <div className="flex flex-wrap items-center gap-2">
+              <span>{defaults.error}</span>
+              <Button variant="secondary" size="sm" loading={defaults.loading} onClick={() => void defaults.reload()}>
+                {t('defaults_retry')}
+              </Button>
+            </div>
+          </Alert>
+        )}
 
-        <fieldset disabled={locked} className="contents">
+        <fieldset disabled={locked || !defaults.data} className="contents">
         <div className="flex gap-1.5 overflow-x-auto -mx-1 px-1 pb-1">
           {CHANNELS.map((c) => (
             <button

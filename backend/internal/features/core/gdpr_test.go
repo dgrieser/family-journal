@@ -408,3 +408,48 @@ func TestGDPRExportRejectsConcurrentExport(t *testing.T) {
 		t.Fatal("export within the hour allowed")
 	}
 }
+
+// Items in lists the user can no longer open are exported without their text; contact
+// details of the user's contacts are included.
+func TestGDPRExportListVisibilityAndContactDetails(t *testing.T) {
+	f := newGDPRFixture(t)
+	o, p := f.owner.UserID, f.parent.UserID
+	insert := func(q string, args ...any) int64 {
+		id, _ := f.exec(t, q, args...).LastInsertId()
+		return id
+	}
+	now := "UTC_TIMESTAMP()"
+	family := insert(`INSERT INTO lists (family_id, title, visibility, created_by_user_id, created_at, updated_at) VALUES (?, 'Einkauf', 'family', ?, `+now+`, `+now+`)`, f.familyID, o)
+	private := insert(`INSERT INTO lists (family_id, title, visibility, created_by_user_id, created_at, updated_at) VALUES (?, 'Geheim', 'private', ?, `+now+`, `+now+`)`, f.familyID, o)
+	visible := insert(`INSERT INTO list_items (list_id, text, created_by_user_id, created_at, updated_at) VALUES (?, 'Milch', ?, `+now+`, `+now+`)`, family, p)
+	hidden := insert(`INSERT INTO list_items (list_id, text, created_by_user_id, created_at, updated_at) VALUES (?, 'Geschenk', ?, `+now+`, `+now+`)`, private, p)
+	contact := insert(`INSERT INTO contacts (family_id, name, created_by_user_id, created_at, updated_at) VALUES (?, 'Praxis', ?, `+now+`, `+now+`)`, f.familyID, p)
+	insert(`INSERT INTO contact_phones (contact_id, number, number_normalized) VALUES (?, '030 123', '030123')`, contact)
+
+	status, a, body := f.export(t, f.parent)
+	if status != fiber.StatusOK {
+		t.Fatalf("export status %d: %s", status, body)
+	}
+	items := ids(a.rows(t, "list_items"))
+	if len(items) != 1 || !items[visible] {
+		t.Fatalf("list_items: got %v, want only %d", items, visible)
+	}
+	activity := a.rows(t, "list_item_activity")
+	if len(activity) != 2 {
+		t.Fatalf("list_item_activity: %v", activity)
+	}
+	for _, r := range activity {
+		if _, ok := r["text"]; ok {
+			t.Fatalf("activity exports item text: %v", r)
+		}
+	}
+	if bytes.Contains(a.files["data.json"], []byte("Geschenk")) {
+		t.Fatal("text of an item in a private list exported")
+	}
+	if v, _ := activity[1]["item_id"].(float64); int64(v) != hidden {
+		t.Fatalf("activity of hidden item %d missing: %v", hidden, activity)
+	}
+	if len(a.rows(t, "contact_phones")) != 1 {
+		t.Fatalf("contact_phones: %v", a.rows(t, "contact_phones"))
+	}
+}

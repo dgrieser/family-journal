@@ -21,7 +21,8 @@ const FamilyPage = lazyNamed(() => import('./pages/Family'), 'FamilyPage');
 const Notifications = lazyNamed(() => import('./pages/Notifications'), 'Notifications');
 const InviteAccept = lazyNamed(() => import('./pages/InviteAccept'), 'InviteAccept');
 const SharePublic = lazyNamed(() => import('./pages/SharePublic'), 'SharePublic');
-const FeatureRoutes = () => useRoutes(featureRoutes);
+// Unknown addresses inside the app go to the start page instead of an empty page.
+const FeatureRoutes = () => useRoutes(featureRoutes) ?? <Navigate to={APP_ROUTES.ROOT} replace />;
 
 function App() {
   const refresh = useAuthStore((s) => s.refresh);

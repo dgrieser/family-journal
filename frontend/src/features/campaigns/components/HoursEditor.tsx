@@ -7,15 +7,15 @@ import type { Hours } from '../types';
 
 interface Rule {
   days: number[];
-  ranges: { opens: string; closes: string }[];
+  ranges: { opens: string; closes: string; note?: string }[];
 }
 
 /** Groups rows of one kind into rules: weekdays that share the same time ranges. */
 const toRules = (rows: Hours[]): Rule[] => {
-  const byDay = new Map<number, { opens: string; closes: string }[]>();
+  const byDay = new Map<number, Rule['ranges']>();
   for (const h of rows) {
     const list = byDay.get(h.weekday) ?? [];
-    list.push({ opens: h.opens, closes: h.closes });
+    list.push({ opens: h.opens, closes: h.closes, note: h.note });
     byDay.set(h.weekday, list);
   }
   const rules: Rule[] = [];
@@ -30,7 +30,7 @@ const toRules = (rows: Hours[]): Rule[] => {
 };
 
 const toRows = (rules: Rule[], kind: Hours['kind']): Hours[] =>
-  rules.flatMap((r) => r.days.flatMap((d) => r.ranges.filter((x) => x.opens && x.closes).map((x) => ({ kind, weekday: d, opens: x.opens, closes: x.closes, note: '' }))));
+  rules.flatMap((r) => r.days.flatMap((d) => r.ranges.filter((x) => x.opens && x.closes).map((x) => ({ kind, weekday: d, opens: x.opens, closes: x.closes, note: x.note ?? '' }))));
 
 /**
  * Editor for phone or opening hours: weekday chips plus one or more time ranges per

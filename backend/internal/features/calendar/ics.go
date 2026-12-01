@@ -272,6 +272,22 @@ func parseICS(data []byte, loc *time.Location) ([]importedEvent, int, error) {
 			overrides = append(overrides, override{uid: uid, original: orig, data: *d})
 			continue
 		}
+		// A cancelled version of a series removes the version read before; a cancelled
+		// event without an earlier version is not imported.
+		if status == "CANCELLED" {
+			if i, ok := index[uid]; ok && uid != "" {
+				masters = append(masters[:i], masters[i+1:]...)
+				delete(index, uid)
+				for j := i; j < len(masters); j++ {
+					if masters[j].UID != "" {
+						index[masters[j].UID] = j
+					}
+				}
+			} else {
+				skipped++
+			}
+			continue
+		}
 		// The limit applies to new masters only; overrides (above) and later versions of
 		// an accepted UID are still read, so cancellations after the last master apply.
 		if _, known := index[uid]; len(masters) >= maxImportEvents && (uid == "" || !known) {
@@ -280,10 +296,6 @@ func parseICS(data []byte, loc *time.Location) ([]importedEvent, int, error) {
 		}
 		d, err := readEventData(&ve.ComponentBase, loc)
 		if err != nil {
-			skipped++
-			continue
-		}
-		if status == "CANCELLED" {
 			skipped++
 			continue
 		}

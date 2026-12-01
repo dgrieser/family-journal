@@ -63,6 +63,9 @@ var personalQueries = []personalQuery{
 	{"calendar_feeds", `SELECT id, family_id, name, filter, last_used_at, created_at FROM calendar_feeds WHERE user_id = ? ORDER BY id`, true},
 	{"external_calendars", `SELECT id, family_id, name, color, visibility, last_sync_at, last_error, created_at FROM external_calendars WHERE user_id = ? ORDER BY id`, true},
 	{"contacts", `SELECT * FROM contacts WHERE created_by_user_id = ? OR updated_by_user_id = ? ORDER BY id`, true},
+	{"contact_phones", `SELECT d.* FROM contact_phones d JOIN contacts c ON c.id = d.contact_id WHERE c.created_by_user_id = ? OR c.updated_by_user_id = ? ORDER BY d.id`, true},
+	{"contact_emails", `SELECT d.* FROM contact_emails d JOIN contacts c ON c.id = d.contact_id WHERE c.created_by_user_id = ? OR c.updated_by_user_id = ? ORDER BY d.id`, true},
+	{"contact_hours", `SELECT d.* FROM contact_hours d JOIN contacts c ON c.id = d.contact_id WHERE c.created_by_user_id = ? OR c.updated_by_user_id = ? ORDER BY d.id`, true},
 	{"campaigns", `SELECT * FROM campaigns WHERE created_by_user_id = ? ORDER BY id`, true},
 	{"contact_attempts", `SELECT * FROM contact_attempts WHERE created_by_user_id = ? ORDER BY occurred_at`, true},
 	{"campaign_appointments", `SELECT * FROM campaign_appointments WHERE created_by_user_id = ? ORDER BY id`, true},
@@ -72,7 +75,21 @@ var personalQueries = []personalQuery{
 	{"documents", `SELECT * FROM documents WHERE created_by_user_id = ? ORDER BY id`, true},
 	{"timetables", `SELECT * FROM timetables WHERE created_by_user_id = ? ORDER BY id`, true},
 	{"lists", `SELECT * FROM lists WHERE created_by_user_id = ? ORDER BY id`, true},
-	{"list_items", `SELECT * FROM list_items WHERE created_by_user_id = ? OR assignee_user_id = ? OR done_by_user_id = ? ORDER BY id`, true},
+	// Item texts only from lists the user may still open (the list visibility of the
+	// lists feature); for the others only the user's own activity, without the text.
+	{"list_items", `SELECT i.* FROM list_items i
+		JOIN lists l ON l.id = i.list_id
+		JOIN family_members fm ON fm.family_id = l.family_id AND fm.user_id = ?
+		WHERE ? IN (i.created_by_user_id, i.assignee_user_id, i.done_by_user_id)
+		AND (l.visibility = 'family' OR (l.visibility = 'parents' AND fm.role IN ('owner', 'parent'))
+			OR (l.visibility = 'private' AND l.created_by_user_id = fm.user_id))
+		ORDER BY i.id`, true},
+	{"list_item_activity", `SELECT id AS item_id,
+		CASE WHEN created_by_user_id = ? THEN created_at END AS created_at,
+		CASE WHEN done_by_user_id = ? THEN done_at END AS done_at,
+		CASE WHEN assignee_user_id = ? THEN TRUE ELSE FALSE END AS assigned_to_user
+		FROM list_items WHERE ? IN (created_by_user_id, assignee_user_id, done_by_user_id)
+		ORDER BY id`, true},
 	{"list_templates", `SELECT * FROM list_templates WHERE created_by_user_id = ? ORDER BY id`, true},
 	{"handovers", `SELECT * FROM handovers WHERE created_by_user_id = ? OR from_user_id = ? OR to_user_id = ? OR done_by_user_id = ? ORDER BY scheduled_at`, true},
 	{"handover_settings", `SELECT * FROM handover_settings WHERE user_id = ?`, true},

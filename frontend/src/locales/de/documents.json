@@ -57,5 +57,6 @@
   "scan_save_other": "Als PDF speichern ({{count}} Seiten)",
   "scan_no_pages": "Bitte mindestens eine Seite aufnehmen.",
   "scan_image_error": "Das Bild konnte nicht gelesen werden.",
-  "scan_corners_invalid": "Die Ecken bilden kein gültiges Viereck. Bitte verschieben."
+  "scan_corners_invalid": "Die Ecken bilden kein gültiges Viereck. Bitte verschieben.",
+  "scan_too_many": "Höchstens {{max}} Seiten pro Scan."
 }

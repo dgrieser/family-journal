@@ -100,6 +100,10 @@ func (s *Service) UploadReceipt(ctx context.Context, scope services.AccessScope,
 	if err := scope.Require(services.CapFinances); err != nil {
 		return nil, err
 	}
+	// Answer before the proxy gives up (300 s), so the client gets the stored file ID
+	// and can fill in the form by hand when the AI is slow.
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+	defer cancel()
 	f, err := s.d.Files.SaveUpload(fh, files.Meta{FamilyID: scope.FamilyID, OwnerType: "receipt", UserID: scope.UserID, AllowedTypes: receiptTypes})
 	if err != nil {
 		if files.IsClientError(err) {

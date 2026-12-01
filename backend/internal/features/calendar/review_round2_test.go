@@ -301,3 +301,24 @@ func TestImportOverridesAtMasterLimit(t *testing.T) {
 		t.Fatalf("overrides not applied: %+v", excs)
 	}
 }
+
+// A later cancelled version of an event removes the version read before it.
+func TestImportLaterCancellationRemovesEvent(t *testing.T) {
+	ics := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\n" +
+		"BEGIN:VEVENT\r\nUID:a@example.com\r\nDTSTAMP:20261101T000000Z\r\nDTSTART:20261203T080000Z\r\nDTEND:20261203T090000Z\r\nSUMMARY:A\r\nEND:VEVENT\r\n" +
+		"BEGIN:VEVENT\r\nUID:b@example.com\r\nDTSTAMP:20261101T000000Z\r\nDTSTART:20261207T080000Z\r\nDTEND:20261207T090000Z\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\nSUMMARY:B\r\nEND:VEVENT\r\n" +
+		"BEGIN:VEVENT\r\nUID:a@example.com\r\nDTSTAMP:20261102T000000Z\r\nSEQUENCE:1\r\nSTATUS:CANCELLED\r\nDTSTART:20261203T080000Z\r\nSUMMARY:A\r\nEND:VEVENT\r\n" +
+		"BEGIN:VEVENT\r\nUID:b@example.com\r\nDTSTAMP:20261101T000000Z\r\nRECURRENCE-ID:20261214T080000Z\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\n" +
+		"BEGIN:VEVENT\r\nUID:c@example.com\r\nDTSTAMP:20261101T000000Z\r\nSTATUS:CANCELLED\r\nDTSTART:20261203T080000Z\r\nSUMMARY:C\r\nEND:VEVENT\r\n" +
+		"END:VCALENDAR\r\n"
+	events, skipped, err := parseICS([]byte(ics), time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].UID != "b@example.com" || skipped != 1 {
+		t.Fatalf("got %+v, %d skipped; want only b and 1 skipped", events, skipped)
+	}
+	if len(events[0].Exceptions) != 1 || !events[0].Exceptions[0].Cancelled {
+		t.Fatalf("override of b lost after re-indexing: %+v", events[0].Exceptions)
+	}
+}
