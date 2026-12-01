@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -98,11 +99,26 @@ var personalQueries = []personalQuery{
 	{"campaigns", `SELECT * FROM campaigns WHERE created_by_user_id = ? ORDER BY id`, true},
 	{"contact_attempts", `SELECT * FROM contact_attempts WHERE created_by_user_id = ? ORDER BY occurred_at`, true},
 	{"campaign_appointments", `SELECT * FROM campaign_appointments WHERE created_by_user_id = ? ORDER BY id`, true},
-	{"child_profiles_updated", `SELECT * FROM child_profiles WHERE updated_by_user_id = ? ORDER BY person_id`, true},
-	{"child_records", `SELECT * FROM child_records WHERE created_by_user_id = ? ORDER BY id`, true},
+	// Child data follows the access rules of the children feature: owners and parents
+	// read everything, caregivers only emergency data and current medication ({family_today}
+	// is today's date in the family timezone, as the children feature uses it). Records
+	// the user can no longer read appear in child_record_activity without content.
+	{"child_profiles_updated", `SELECT cp.* FROM child_profiles cp
+		JOIN family_members fm ON fm.family_id = cp.family_id AND fm.user_id = cp.updated_by_user_id
+		WHERE cp.updated_by_user_id = ? AND fm.role IN ('owner', 'parent') ORDER BY cp.person_id`, true},
+	{"child_records", `SELECT r.* FROM child_records r
+		JOIN family_members fm ON fm.family_id = r.family_id AND fm.user_id = r.created_by_user_id
+		WHERE r.created_by_user_id = ? AND (fm.role IN ('owner', 'parent') OR (fm.role = 'caregiver' AND
+			(r.type IN ('emergency_contact', 'allergy', 'doctor') OR (r.type = 'medication'
+			AND (r.valid_from IS NULL OR r.valid_from <= {family_today})
+			AND (r.valid_to IS NULL OR r.valid_to >= {family_today})))))
+		ORDER BY r.id`, true},
+	{"child_record_activity", `SELECT id, created_at FROM child_records WHERE created_by_user_id = ? ORDER BY id`, true},
 	{"document_folders", `SELECT * FROM document_folders WHERE created_by_user_id = ? ORDER BY id`, true},
 	{"documents", visibleDocumentsCTE + `SELECT d.* FROM documents d WHERE d.created_by_user_id = ? AND d.id IN (SELECT id FROM visible_documents) ORDER BY d.id`, true},
 	{"timetables", `SELECT * FROM timetables WHERE created_by_user_id = ? ORDER BY id`, true},
+	{"timetable_lessons", `SELECT l.* FROM timetable_lessons l JOIN timetables t ON t.id = l.timetable_id
+		WHERE t.created_by_user_id = ? ORDER BY l.timetable_id, l.weekday, l.starts, l.week, l.id`, true},
 	{"lists", `SELECT * FROM lists WHERE created_by_user_id = ? ORDER BY id`, true},
 	// Item texts only from lists the user may still open (the list visibility of the
 	// lists feature); for the others only the user's own activity, without the text.
@@ -120,6 +136,8 @@ var personalQueries = []personalQuery{
 		FROM list_items WHERE ? IN (created_by_user_id, assignee_user_id, done_by_user_id)
 		ORDER BY id`, true},
 	{"list_templates", `SELECT * FROM list_templates WHERE created_by_user_id = ? ORDER BY id`, true},
+	{"list_template_items", `SELECT i.* FROM list_template_items i JOIN list_templates t ON t.id = i.template_id
+		WHERE t.created_by_user_id = ? ORDER BY i.template_id, i.sort_order, i.id`, true},
 	{"handovers", `SELECT * FROM handovers WHERE created_by_user_id = ? OR from_user_id = ? OR to_user_id = ? OR done_by_user_id = ? ORDER BY scheduled_at`, true},
 	{"handover_settings", `SELECT * FROM handover_settings WHERE user_id = ?`, true},
 	{"expense_category_shares", `SELECT * FROM expense_category_shares WHERE user_id = ? ORDER BY id`, true},
@@ -189,7 +207,8 @@ func (t *tempArchive) Close() error {
 }
 
 func (h *handler) gdprExport(c *fiber.Ctx) error {
-	userID := middleware.Scope(c).UserID
+	scope := middleware.Scope(c)
+	userID := scope.UserID
 	if err := beginExport(userID); err != nil {
 		return err
 	}
@@ -207,7 +226,8 @@ func (h *handler) gdprExport(c *fiber.Ctx) error {
 		}
 	}()
 
-	if err := h.writePersonalExport(archive.File, userID); err != nil {
+	today := time.Now().In(scope.Location()).Format("2006-01-02")
+	if err := h.writePersonalExport(archive.File, userID, today); err != nil {
 		return httpx.Error(err, "failed to build export")
 	}
 	size, err := archive.Seek(0, io.SeekCurrent)
@@ -226,10 +246,16 @@ func (h *handler) gdprExport(c *fiber.Ctx) error {
 
 // writePersonalExport writes the ZIP archive of a user's personal data to w. File
 // contents are streamed, so memory use does not grow with the size of the uploads.
-func (h *handler) writePersonalExport(w io.Writer, userID int64) error {
+// familyToday is today's date (YYYY-MM-DD) in the family timezone; it replaces the
+// {family_today} marker of the queries as a quoted literal.
+func (h *handler) writePersonalExport(w io.Writer, userID int64, familyToday string) error {
+	if _, err := time.Parse("2006-01-02", familyToday); err != nil {
+		return fmt.Errorf("export: invalid date %q", familyToday)
+	}
 	data := map[string]any{"exported_at": time.Now().UTC()}
 	for _, q := range personalQueries {
-		list, err := queryRows(h.d.DB, q.query, userID)
+		query := strings.ReplaceAll(q.query, "{family_today}", "'"+familyToday+"'")
+		list, err := queryRows(h.d.DB, query, userID)
 		if fallback, ok := queryFallbacks[q.name]; ok && isMissingTable(err) {
 			list, err = queryRows(h.d.DB, fallback, userID)
 		}

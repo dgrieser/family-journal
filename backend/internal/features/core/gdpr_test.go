@@ -516,3 +516,44 @@ func TestGDPRExportFilesWithoutDocumentTables(t *testing.T) {
 		t.Fatalf("file content missing: %v", keys(a.files))
 	}
 }
+
+// A member demoted to caregiver gets only emergency records and current medication of
+// their own child records; the others appear as activity without content.
+func TestGDPRExportChildRecordsFollowAccess(t *testing.T) {
+	f := newGDPRFixture(t)
+	p := f.parent.UserID
+	insert := func(q string, args ...any) int64 {
+		id, _ := f.exec(t, q, args...).LastInsertId()
+		return id
+	}
+	rec := func(typ, data, from, to string) int64 {
+		var vf, vt any
+		if from != "" {
+			vf = from
+		}
+		if to != "" {
+			vt = to
+		}
+		return insert(`INSERT INTO child_records (family_id, person_id, type, data, valid_from, valid_to, created_by_user_id, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())`, f.familyID, f.personID, typ, data, vf, vt, p)
+	}
+	allergy := rec("allergy", `{"name":"Nuss"}`, "", "")
+	current := rec("medication", `{"name":"Aktuell"}`, "2020-01-01", "2099-12-31")
+	rec("medication", `{"name":"Abgesetzt"}`, "2020-01-01", "2021-01-01")
+	rec("diagnosis", `{"name":"Diagnose"}`, "", "")
+	f.exec(t, `UPDATE family_members SET role = 'caregiver' WHERE user_id = ?`, p)
+
+	status, a, body := f.export(t, f.parent)
+	if status != fiber.StatusOK {
+		t.Fatalf("export status %d: %s", status, body)
+	}
+	if got := ids(a.rows(t, "child_records")); len(got) != 2 || !got[allergy] || !got[current] {
+		t.Fatalf("child_records = %v, want %d and %d", got, allergy, current)
+	}
+	if len(a.rows(t, "child_record_activity")) != 4 {
+		t.Fatalf("child_record_activity = %v", a.rows(t, "child_record_activity"))
+	}
+	if bytes.Contains(a.files["data.json"], []byte("Diagnose")) || bytes.Contains(a.files["data.json"], []byte("Abgesetzt")) {
+		t.Fatal("restricted child record content exported")
+	}
+}

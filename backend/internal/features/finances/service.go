@@ -91,13 +91,16 @@ func (s *Service) ensureDefaults(familyID int64) error {
 	if n > 0 {
 		return nil
 	}
+	// One statement, so an interrupted request cannot leave a partial default set.
+	values := make([]string, 0, len(defaultCategories))
+	args := make([]any, 0, 5*len(defaultCategories))
 	for i, c := range defaultCategories {
-		if _, err := s.db.Exec(`INSERT IGNORE INTO expense_categories (family_id, default_key, name, color, sort_order, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())`, familyID, c.Key, c.Name, c.Color, i+1); err != nil {
-			return err
-		}
+		values = append(values, "(?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+		args = append(args, familyID, c.Key, c.Name, c.Color, i+1)
 	}
-	return nil
+	_, err := s.db.Exec(`INSERT INTO expense_categories (family_id, default_key, name, color, sort_order, created_at, updated_at)
+		VALUES `+strings.Join(values, ", ")+` ON DUPLICATE KEY UPDATE id = expense_categories.id`, args...)
+	return err
 }
 
 // Categories lists the categories of the family (creating the defaults on first use).

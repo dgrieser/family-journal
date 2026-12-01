@@ -130,3 +130,19 @@ func TestParseCSV(t *testing.T) {
 		t.Fatalf("headerless: %+v %v", rows, err)
 	}
 }
+
+// Separators inside quoted values do not decide the separator.
+func TestDetectSeparatorIgnoresQuotedValues(t *testing.T) {
+	cases := map[string]rune{
+		"\"Praxis; Dr. A; B\",030 1,a@b.de\n":       ',',
+		"name;phone;email\nA;1;x\n":                 ';',
+		"name\tphone\nA\t1\n":                       '\t',
+		"\"kaputt;quote,x\n":                        ';', // malformed: most frequent in first line (tie keeps ';')
+		"\"Ergo, Mitte\";030 1;\"Berlin, Mitte\"\n": ';',
+	}
+	for text, want := range cases {
+		if got := detectSeparator(text); got != want {
+			t.Errorf("%q: got %q, want %q", text, got, want)
+		}
+	}
+}

@@ -401,6 +401,21 @@ func ensureParticipant(tx *sqlx.Tx, discussionID, userID int64) error {
 	return err
 }
 
+// requireParticipant checks under lock that the member may write: members with
+// discussions.all join as participant, everyone else must still be a participant (a
+// concurrent removal wins).
+func requireParticipant(tx *sqlx.Tx, scope services.AccessScope, discussionID int64) error {
+	if scope.Can(services.CapDiscussionsAll) {
+		return ensureParticipant(tx, discussionID, scope.UserID)
+	}
+	var participant int64
+	err := tx.Get(&participant, `SELECT user_id FROM discussion_participants WHERE discussion_id = ? AND user_id = ? FOR UPDATE`, discussionID, scope.UserID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return services.ErrPermission
+	}
+	return err
+}
+
 // AddMessage appends a message to an open discussion. Messages cannot be changed later.
 func (s *Service) AddMessage(scope services.AccessScope, id int64, text string) (*Message, error) {
 	d, err := s.get(scope, id)
@@ -433,19 +448,8 @@ func (s *Service) AddMessage(scope services.AccessScope, id int64, text string) 
 	if status != StatusOpen {
 		return nil, httpx.Invalid("the discussion is closed; reopen it to write")
 	}
-	if scope.Can(services.CapDiscussionsAll) {
-		if err := ensureParticipant(tx, id, scope.UserID); err != nil {
-			return nil, err
-		}
-	} else {
-		var participant int64
-		err := tx.Get(&participant, `SELECT user_id FROM discussion_participants WHERE discussion_id = ? AND user_id = ? FOR UPDATE`, id, scope.UserID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, services.ErrPermission
-		}
-		if err != nil {
-			return nil, err
-		}
+	if err := requireParticipant(tx, scope, id); err != nil {
+		return nil, err
 	}
 	msgID, err := insertMessage(tx, id, scope.UserID, KindMessage, text)
 	if err != nil {
@@ -554,7 +558,7 @@ func (s *Service) changeStatus(scope services.AccessScope, id int64, update func
 	if err := update(tx); err != nil {
 		return 0, err
 	}
-	if err := ensureParticipant(tx, id, scope.UserID); err != nil {
+	if err := requireParticipant(tx, scope, id); err != nil {
 		return 0, err
 	}
 	eventID, err := insertMessage(tx, id, scope.UserID, kind, text)

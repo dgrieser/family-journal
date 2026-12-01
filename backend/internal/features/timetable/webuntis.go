@@ -326,8 +326,14 @@ func buildPattern(occ []occurrence, grid map[string]int) *Preview {
 		lesson Lesson
 		weeks  map[int]bool
 	}
-	groups := map[patternKey]*group{}
-	var order []patternKey
+	// Occurrences of one slot that differ in end, room or teacher are kept apart, so an
+	// A/B rhythm of rooms or teachers survives; one-off deviations are dropped below.
+	type variantKey struct {
+		patternKey
+		ends, room, teacher string
+	}
+	groups := map[variantKey]*group{}
+	var order []variantKey
 	dayWeeks := map[int]map[int]bool{} // weekday -> weeks with data on that weekday
 	allWeeks := map[int]bool{}
 	starts := map[string]bool{}
@@ -339,7 +345,7 @@ func buildPattern(occ []occurrence, grid map[string]int) *Preview {
 		}
 		dayWeeks[wd][w] = true
 		starts[o.starts] = true
-		k := patternKey{wd, o.starts, o.subject}
+		k := variantKey{patternKey{wd, o.starts, o.subject}, o.ends, o.room, o.teacher}
 		g := groups[k]
 		if g == nil {
 			g = &group{weeks: map[int]bool{}, lesson: Lesson{Weekday: wd, Starts: o.starts, Ends: o.ends, Subject: clip(o.subject, 80),
@@ -361,6 +367,36 @@ func buildPattern(occ []occurrence, grid map[string]int) *Preview {
 		periods[s] = i + 1
 	}
 
+	// weekOf classifies the weeks of a lesson within the weeks that have data on its
+	// weekday: every week, all A weeks or all B weeks; ok is false for irregular weeks.
+	weekOf := func(weeks, relevant map[int]bool) (string, bool) {
+		if len(weeks) == len(relevant) {
+			return WeekAll, true
+		}
+		parity := -1
+		for w := range weeks {
+			if parity == -1 {
+				parity = w % 2
+			} else if w%2 != parity {
+				return WeekAll, false
+			}
+		}
+		hasOther := false
+		for w := range relevant {
+			if w%2 == parity && !weeks[w] {
+				return WeekAll, false
+			}
+			hasOther = hasOther || w%2 != parity
+		}
+		if !hasOther {
+			return WeekAll, false
+		}
+		if parity == 1 {
+			return WeekB, true
+		}
+		return WeekA, true
+	}
+
 	ab := false
 	for _, k := range order {
 		g := groups[k]
@@ -371,47 +407,54 @@ func buildPattern(occ []occurrence, grid map[string]int) *Preview {
 			n := periods[k.starts]
 			g.lesson.Period = &n
 		}
-		if p.Weeks < 2 {
-			continue
-		}
-		relevant := dayWeeks[k.weekday]
-		if len(g.weeks) == len(relevant) {
-			continue // every week with data on that weekday
-		}
-		parity, same := -1, true
-		for w := range g.weeks {
-			if parity == -1 {
-				parity = w % 2
-			} else if w%2 != parity {
-				same = false
+	}
+	// Per slot (weekday, start, subject): variants that are regular on their own (every
+	// week, or all A or all B weeks) are kept when together they cover every week. If
+	// not (substitutions, single room changes), the slot becomes one lesson with the
+	// details of its most frequent variant, classified by all its weeks.
+	if p.Weeks >= 2 {
+		slots := map[patternKey][]variantKey{}
+		var slotOrder []patternKey
+		for _, k := range order {
+			if _, ok := slots[k.patternKey]; !ok {
+				slotOrder = append(slotOrder, k.patternKey)
 			}
+			slots[k.patternKey] = append(slots[k.patternKey], k)
 		}
-		if !same {
-			continue // irregular: keep weekly
-		}
-		complete := true
-		for w := range relevant {
-			if w%2 == parity && !g.weeks[w] {
-				complete = false
+		var kept []variantKey
+		for _, sk := range slotOrder {
+			relevant := dayWeeks[sk.weekday]
+			var regular []variantKey
+			hasAll, hasA, hasB := false, false, false
+			union := map[int]bool{}
+			best := slots[sk][0]
+			for _, k := range slots[sk] {
+				g := groups[k]
+				for w := range g.weeks {
+					union[w] = true
+				}
+				if len(g.weeks) > len(groups[best].weeks) {
+					best = k
+				}
+				if week, ok := weekOf(g.weeks, relevant); ok {
+					g.lesson.Week = week
+					regular = append(regular, k)
+					hasAll = hasAll || week == WeekAll
+					hasA = hasA || week == WeekA
+					hasB = hasB || week == WeekB
+				}
 			}
-		}
-		if !complete {
-			continue
-		}
-		hasOther := false
-		for w := range relevant {
-			if w%2 != parity {
-				hasOther = true
+			if hasAll || (hasA && hasB) {
+				kept = append(kept, regular...)
+				ab = ab || hasA || hasB
+				continue
 			}
+			week, _ := weekOf(union, relevant)
+			groups[best].lesson.Week = week
+			ab = ab || week != WeekAll
+			kept = append(kept, best)
 		}
-		if !hasOther {
-			continue
-		}
-		g.lesson.Week = WeekA
-		if parity == 1 {
-			g.lesson.Week = WeekB
-		}
-		ab = true
+		order = kept
 	}
 	if ab {
 		p.WeekMode = ModeAB

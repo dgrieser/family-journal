@@ -91,7 +91,9 @@ func (s *Service) loadRelated(scope services.AccessScope, ids []int64) (*related
 		FROM event_participants p
 		LEFT JOIN persons pe ON pe.id = p.person_id
 		LEFT JOIN users u ON u.id = p.user_id
-		WHERE p.event_id IN (?) ORDER BY p.id`, ids)
+		WHERE p.event_id IN (?) AND (p.user_id IS NULL OR EXISTS (
+			SELECT 1 FROM family_members fm WHERE fm.family_id = ? AND fm.user_id = p.user_id
+		)) ORDER BY p.id`, ids, scope.FamilyID)
 	if err != nil {
 		return nil, err
 	}

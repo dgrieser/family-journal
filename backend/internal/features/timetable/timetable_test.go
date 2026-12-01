@@ -306,3 +306,41 @@ func TestImportImage(t *testing.T) {
 		t.Fatalf("caregiver err = %v", err)
 	}
 }
+
+// Rooms and teachers that alternate between A and B weeks are kept apart; a one-off
+// substitution does not add a lesson.
+func TestBuildPatternKeepsVariants(t *testing.T) {
+	mon := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC) // a Monday
+	var occ []occurrence
+	for w := 0; w < 4; w++ {
+		d := mon.AddDate(0, 0, 7*w)
+		room, teacher := "101", "Ma"
+		if w%2 == 1 {
+			room, teacher = "Halle", "Sp"
+		}
+		occ = append(occ, occurrence{date: d, starts: "08:00", ends: "08:45", subject: "Sport", room: room, teacher: teacher})
+		// Mathe every week, once in another room (substitution).
+		mroom := "201"
+		if w == 2 {
+			mroom = "305"
+		}
+		occ = append(occ, occurrence{date: d, starts: "09:00", ends: "09:45", subject: "Mathe", room: mroom, teacher: "Mü"})
+	}
+	p := buildPattern(occ, nil)
+	if p.WeekMode != ModeAB {
+		t.Fatalf("week mode = %s", p.WeekMode)
+	}
+	got := map[string]string{}
+	for _, l := range p.Lessons {
+		got[l.Subject+"/"+l.Week] = l.Room
+	}
+	want := map[string]string{"Sport/" + WeekA: "101", "Sport/" + WeekB: "Halle", "Mathe/" + WeekAll: "201"}
+	if len(got) != len(want) || len(p.Lessons) != 3 {
+		t.Fatalf("lessons = %+v", p.Lessons)
+	}
+	for k, room := range want {
+		if got[k] != room {
+			t.Fatalf("%s: room %q, want %q (all: %v)", k, got[k], room, got)
+		}
+	}
+}

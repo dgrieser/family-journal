@@ -79,10 +79,25 @@ var headerAliases = map[string]string{
 // defaultColumns is the column order of a CSV without a header row (plan 7.6).
 var defaultColumns = []string{"name", "specialty", "phone", "email", "website", "street", "postal_code", "city", "hours"}
 
-// detectSeparator picks the most frequent of ';', ',' and tab in the first line.
+// detectSeparator prefers the separator that yields the most fields in a validly quoted
+// first record, so separators inside quoted values do not count. For a malformed first
+// record it picks the most frequent of ';', ',' and tab in the first line.
 func detectSeparator(text string) rune {
+	best, bestN := ';', 1
+	for _, sep := range []rune{';', '\t', ','} {
+		r := csv.NewReader(strings.NewReader(text))
+		r.Comma = sep
+		r.FieldsPerRecord = -1
+		r.TrimLeadingSpace = true
+		if row, err := r.Read(); err == nil && len(row) > bestN {
+			best, bestN = sep, len(row)
+		}
+	}
+	if bestN > 1 {
+		return best
+	}
 	first, _, _ := strings.Cut(text, "\n")
-	best, bestN := ';', -1
+	bestN = -1
 	for _, r := range []rune{';', '\t', ','} {
 		if n := strings.Count(first, string(r)); n > bestN {
 			best, bestN = r, n

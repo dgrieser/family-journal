@@ -361,13 +361,19 @@ func (s *Service) runPlan(ctx context.Context, id int64, today time.Time) error 
 	if p.EndOn != nil {
 		end = &p.EndOn.Time
 	}
+	// Bookings count as the plan creator's only while the creator still takes part in
+	// the family's finances; afterwards they are the family's (no creator).
+	var creator *int64
+	if p.CreatedByUserID != nil && slices.Contains(members, *p.CreatedByUserID) {
+		creator = p.CreatedByUserID
+	}
 	next := &p.NextRun.Time
 	for next != nil && !next.After(today) {
 		res, err := tx.Exec(`INSERT IGNORE INTO expenses (family_id, person_id, category_id, title, amount_cents, currency, spent_on, paid_by_user_id,
 				split_mode, notes, plan_id, created_by_user_id, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())`,
 			p.FamilyID, p.PersonID, p.CategoryID, p.Title, p.AmountCents, p.Currency, next.Format("2006-01-02"), paidBy,
-			mode, p.Notes, p.ID, p.CreatedByUserID)
+			mode, p.Notes, p.ID, creator)
 		if err != nil {
 			return err
 		}

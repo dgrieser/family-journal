@@ -242,6 +242,12 @@ func parseICS(data []byte, loc *time.Location) ([]importedEvent, int, error) {
 	var overrides []override
 	skipped := 0
 	for _, ve := range cal.Events() {
+		// A time in a zone this server does not know would be read as floating time and
+		// land in the family zone at the wrong hour: skip such an event instead.
+		if unknownZone(ve) {
+			skipped++
+			continue
+		}
 		uid := propValue(&ve.ComponentBase, ics.ComponentPropertyUniqueId)
 		status := strings.ToUpper(propValue(&ve.ComponentBase, ics.ComponentPropertyStatus))
 		if rid := ve.GetProperty(ics.ComponentPropertyRecurrenceId); rid != nil {
@@ -482,6 +488,20 @@ func parseICSTime(v string, params map[string][]string, loc *time.Location) (tim
 }
 
 // tzidZone resolves the TZID parameter (IANA or Windows name); nil if absent or unknown.
+// unknownZone reports whether a time property of the event names a TZID that is
+// neither an IANA nor a Windows zone name.
+func unknownZone(ve *ics.VEvent) bool {
+	for _, prop := range ve.Properties {
+		switch ics.ComponentProperty(prop.IANAToken) {
+		case ics.ComponentPropertyDtStart, ics.ComponentPropertyDtEnd, ics.ComponentPropertyRecurrenceId, ics.ComponentPropertyExdate:
+			if tz := prop.ICalParameters[string(ics.ParameterTzid)]; len(tz) > 0 && tzidZone(prop.ICalParameters) == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func tzidZone(params map[string][]string) *time.Location {
 	tz, ok := params[string(ics.ParameterTzid)]
 	if !ok || len(tz) == 0 {

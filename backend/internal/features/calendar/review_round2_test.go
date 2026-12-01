@@ -322,3 +322,22 @@ func TestImportLaterCancellationRemovesEvent(t *testing.T) {
 		t.Fatalf("override of b lost after re-indexing: %+v", events[0].Exceptions)
 	}
 }
+
+// An event in a zone the server does not know is skipped instead of being read as
+// floating time; Windows zone names still work.
+func TestImportSkipsUnknownZone(t *testing.T) {
+	ics := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\n" +
+		"BEGIN:VEVENT\r\nUID:a@example.com\r\nDTSTAMP:20261101T000000Z\r\nDTSTART;TZID=Customized Time Zone:20261203T080000\r\nDTEND;TZID=Customized Time Zone:20261203T090000\r\nSUMMARY:A\r\nEND:VEVENT\r\n" +
+		"BEGIN:VEVENT\r\nUID:b@example.com\r\nDTSTAMP:20261101T000000Z\r\nDTSTART;TZID=W. Europe Standard Time:20261203T080000\r\nDTEND;TZID=W. Europe Standard Time:20261203T090000\r\nSUMMARY:B\r\nEND:VEVENT\r\n" +
+		"END:VCALENDAR\r\n"
+	events, skipped, err := parseICS([]byte(ics), time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].UID != "b@example.com" || skipped != 1 {
+		t.Fatalf("got %+v, %d skipped", events, skipped)
+	}
+	if h := events[0].Data.Start.UTC().Hour(); h != 7 {
+		t.Fatalf("Windows zone start hour (UTC) = %d, want 7", h)
+	}
+}
