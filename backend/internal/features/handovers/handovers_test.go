@@ -388,3 +388,35 @@ func TestClipBytes(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// Without calendar rights, a handover with an event of another member may change its
+// details but not its time, place or child.
+func TestUpdateWithoutCalendarRightsKeepsEventInSync(t *testing.T) {
+	f := newFixture(t)
+	h, err := f.s.Create(f.caregiver, Input{PersonID: &f.childID, ScheduledAt: "2026-12-04T17:30"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	place := "Schule"
+	if h, err = f.s.Update(f.owner, h.ID, Input{PersonID: &f.childID, ScheduledAt: "2026-12-04T17:30", Location: &place, AddToCalendar: true}); err != nil || h.EventID == nil {
+		t.Fatalf("calendar: %+v %v", h, err)
+	}
+	notes := "Jacke mitgeben"
+	if _, err := f.s.Update(f.caregiver, h.ID, Input{PersonID: &f.childID, ScheduledAt: "2026-12-04T17:30", Location: &place, Notes: &notes, AddToCalendar: true}); err != nil {
+		t.Fatalf("notes edit rejected: %v", err)
+	}
+	if _, err := f.s.Update(f.caregiver, h.ID, Input{PersonID: &f.childID, ScheduledAt: "2026-12-04T18:00", Location: &place, AddToCalendar: true}); !errors.Is(err, services.ErrPermission) {
+		t.Fatalf("moving the handover away from the event: %v", err)
+	}
+	var stored time.Time
+	if err := f.db.Get(&stored, `SELECT scheduled_at FROM handovers WHERE id = ?`, h.ID); err != nil {
+		t.Fatal(err)
+	}
+	var event time.Time
+	if err := f.db.Get(&event, `SELECT starts_at FROM events WHERE id = ?`, *h.EventID); err != nil {
+		t.Fatal(err)
+	}
+	if !stored.Equal(event) {
+		t.Fatalf("handover %v and event %v differ", stored, event)
+	}
+}

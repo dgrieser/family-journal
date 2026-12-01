@@ -331,6 +331,10 @@ func (s *Service) runPlan(ctx context.Context, id int64, today time.Time) error 
 	if err := tx.Select(&members, activeSplitMembersQuery, p.FamilyID); err != nil {
 		return err
 	}
+	// Without owners or parents nobody can bear a share: book nothing until there are.
+	if len(members) == 0 {
+		return nil
+	}
 	var custom []Share
 	if err := tx.Select(&custom, `SELECT user_id, share_basis_points FROM expense_plan_shares WHERE plan_id = ? ORDER BY user_id`, id); err != nil {
 		return err

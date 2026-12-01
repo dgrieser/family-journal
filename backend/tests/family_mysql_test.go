@@ -14,7 +14,8 @@ import (
 
 func newMySQLService(t *testing.T) (*services.Service, *repositories.Repository) {
 	t.Helper()
-	conn := testdb.NewFor(t)
+	// UpdateFamily pins the zone of timed series (events.rrule_tz, migration 021).
+	conn := testdb.NewFor(t, "020_calendar.sql", "021_calendar_tz.sql")
 	repo := repositories.New(conn)
 	return services.New(repo, repo, repo, repo, repo, repo, repo, email.New(email.Config{})), repo
 }
@@ -206,6 +207,12 @@ func TestTimezoneChangeKeepsAllDayDates(t *testing.T) {
 		VALUES (?, 'Serie', '2026-11-30 23:00:00', '2026-12-01 23:00:00', TRUE, 'FREQ=DAILY;UNTIL=20261210T225959Z', UTC_TIMESTAMP(), UTC_TIMESTAMP())`, scope.FamilyID); err != nil {
 		t.Fatal(err)
 	}
+	// A timed weekly series in the family zone, and one with its own zone.
+	if _, err := repo.DB.Exec(`INSERT INTO events (family_id, title, starts_at, ends_at, all_day, rrule, rrule_tz, created_at, updated_at)
+		VALUES (?, 'Kurs', '2026-12-01 16:00:00', '2026-12-01 17:00:00', FALSE, 'FREQ=WEEKLY', NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP()),
+		       (?, 'Import', '2026-12-01 16:00:00', '2026-12-01 17:00:00', FALSE, 'FREQ=WEEKLY', 'Europe/London', UTC_TIMESTAMP(), UTC_TIMESTAMP())`, scope.FamilyID, scope.FamilyID); err != nil {
+		t.Fatal(err)
+	}
 	tz := "America/New_York"
 	if _, err := svc.UpdateFamily(scope, services.FamilyUpdate{Timezone: &tz}); err != nil {
 		t.Fatal(err)
@@ -216,6 +223,16 @@ func TestTimezoneChangeKeepsAllDayDates(t *testing.T) {
 	}
 	if rule != "FREQ=DAILY;UNTIL=20261211T045959Z" {
 		t.Fatalf("rebased rule = %s", rule)
+	}
+	// Timed series keep repeating in the zone they were planned in.
+	for title, want := range map[string]string{"Kurs": "Europe/Berlin", "Import": "Europe/London"} {
+		var zone string
+		if err := repo.DB.Get(&zone, `SELECT rrule_tz FROM events WHERE family_id = ? AND title = ?`, scope.FamilyID, title); err != nil {
+			t.Fatal(err)
+		}
+		if zone != want {
+			t.Fatalf("%s: rrule_tz = %s, want %s", title, zone, want)
+		}
 	}
 	var starts time.Time
 	if err := repo.DB.Get(&starts, `SELECT starts_at FROM events WHERE family_id = ? AND title = 'Ganztag'`, scope.FamilyID); err != nil {

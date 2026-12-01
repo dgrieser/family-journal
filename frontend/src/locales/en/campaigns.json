@@ -261,6 +261,5 @@
   "dup_reason_website": "same website",
   "dup_reason_name": "same name",
   "dup_in_campaign": "already in the search",
-  "attempt_saved_retry": "The contact attempt is saved. Saving again only retries the missing step.",
-  "defaults_retry": "Try again"
+  "attempt_saved_retry": "The contact attempt is saved. Saving again only retries the missing step."
 }

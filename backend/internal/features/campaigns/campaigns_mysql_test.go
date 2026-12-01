@@ -408,12 +408,13 @@ func TestImportDryRunDuplicatesAndCommit(t *testing.T) {
 		t.Fatal("row 5 needs a name")
 	}
 
-	// Commit of the CSV: duplicates by phone/website reuse the contact, error rows are skipped.
+	// Commit of the CSV: duplicates by phone/website reuse the contact; error rows and
+	// rows that repeat a new contact of the same CSV (row 4) are skipped.
 	res, err := s.CommitImport(f.owner, ImportRequest{CSV: csvText, CampaignID: &cid})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Created != 2 || res.Reused != 2 || res.Skipped != 1 || res.Added != 2 {
+	if res.Created != 1 || res.Reused != 2 || res.Skipped != 2 || res.Added != 1 {
 		t.Fatalf("result = %+v", res)
 	}
 

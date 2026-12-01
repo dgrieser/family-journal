@@ -16,7 +16,9 @@ const useChildrenStore = create<ChildrenState>((set, get) => ({
   familyId: null,
   load: async (familyId, force = false) => {
     if (get().familyId === familyId && !force) return;
-    set({ children: await fetchAllPersons({ children: true }), familyId });
+    const children = await fetchAllPersons({ children: true });
+    // Drop a late answer for a family the user has left meanwhile.
+    if (useAuthStore.getState().user?.family?.id === familyId) set({ children, familyId });
   },
 }));
 

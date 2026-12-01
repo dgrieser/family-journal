@@ -453,3 +453,66 @@ func TestGDPRExportListVisibilityAndContactDetails(t *testing.T) {
 		t.Fatalf("contact_phones: %v", a.rows(t, "contact_phones"))
 	}
 }
+
+// Documents (and their files) in folders that became parents-only are not exported to a
+// member who is no longer an owner or parent.
+func TestGDPRExportSkipsDocumentsInLockedFolders(t *testing.T) {
+	f := newGDPRFixture(t)
+	p := f.parent.UserID
+	insert := func(q string, args ...any) int64 {
+		id, _ := f.exec(t, q, args...).LastInsertId()
+		return id
+	}
+	now := "UTC_TIMESTAMP()"
+	open := insert(`INSERT INTO document_folders (family_id, name, created_by_user_id, created_at, updated_at) VALUES (?, 'Schule', ?, `+now+`, `+now+`)`, f.familyID, p)
+	locked := insert(`INSERT INTO document_folders (family_id, name, parents_only, created_by_user_id, created_at, updated_at) VALUES (?, 'Gericht', TRUE, ?, `+now+`, `+now+`)`, f.familyID, p)
+	sub := insert(`INSERT INTO document_folders (family_id, parent_id, name, created_by_user_id, created_at, updated_at) VALUES (?, ?, 'Akten', ?, `+now+`, `+now+`)`, f.familyID, locked, p)
+	visible := insert(`INSERT INTO documents (family_id, folder_id, title, notes, created_by_user_id, created_at, updated_at) VALUES (?, ?, 'Zeugnis', 'ok', ?, `+now+`, `+now+`)`, f.familyID, open, p)
+	hidden := insert(`INSERT INTO documents (family_id, folder_id, title, notes, created_by_user_id, created_at, updated_at) VALUES (?, ?, 'Beschluss', 'vertraulich', ?, `+now+`, `+now+`)`, f.familyID, sub, p)
+	if err := os.WriteFile(filepath.Join(f.filesDir, "hidden.pdf"), []byte("%PDF-secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	insert(`INSERT INTO files (family_id, owner_type, owner_id, file_name, original_name, file_type, file_size, sha256, created_by_user_id, created_at) VALUES (?, 'document', ?, 'hidden.pdf', 'Beschluss.pdf', 'application/pdf', 11, REPEAT('0', 64), ?, `+now+`)`, f.familyID, hidden, p)
+	f.exec(t, `UPDATE family_members SET role = 'caregiver' WHERE user_id = ?`, p)
+
+	status, a, body := f.export(t, f.parent)
+	if status != fiber.StatusOK {
+		t.Fatalf("export status %d: %s", status, body)
+	}
+	if got := ids(a.rows(t, "documents")); len(got) != 1 || !got[visible] {
+		t.Fatalf("documents: got %v, want only %d", got, visible)
+	}
+	if len(a.rows(t, "files")) != 0 || bytes.Contains(a.files["data.json"], []byte("vertraulich")) {
+		t.Fatalf("hidden document leaked: files %v", a.rows(t, "files"))
+	}
+	for name, content := range a.files {
+		if bytes.Equal(content, []byte("%PDF-secret")) {
+			t.Fatalf("hidden document file exported as %s", name)
+		}
+	}
+}
+
+// Without the documents feature tables, the user's other files are still exported.
+func TestGDPRExportFilesWithoutDocumentTables(t *testing.T) {
+	f := newGDPRFixture(t)
+	if err := os.WriteFile(filepath.Join(f.filesDir, "plain.pdf"), []byte("%PDF-plain"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `INSERT INTO files (family_id, owner_type, file_name, original_name, file_type, file_size, sha256, created_by_user_id, created_at) VALUES (?, 'receipt', 'plain.pdf', 'Beleg.pdf', 'application/pdf', 10, REPEAT('0', 64), ?, UTC_TIMESTAMP())`, f.familyID, f.owner.UserID)
+	f.exec(t, `DROP TABLE documents`)
+	f.exec(t, `DROP TABLE document_folders`)
+	status, a, body := f.export(t, f.owner)
+	if status != fiber.StatusOK {
+		t.Fatalf("export without document tables: %d %s", status, body)
+	}
+	if len(a.rows(t, "files")) != 1 {
+		t.Fatalf("files = %v", a.rows(t, "files"))
+	}
+	found := false
+	for _, content := range a.files {
+		found = found || bytes.Equal(content, []byte("%PDF-plain"))
+	}
+	if !found {
+		t.Fatalf("file content missing: %v", keys(a.files))
+	}
+}

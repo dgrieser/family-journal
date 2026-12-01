@@ -269,7 +269,7 @@ export const Dashboard = () => {
       </Tile>
     ) : null,
     discussions: discussions.length > 0 && (
-      <Tile title={t('discussions')} icon={<MessagesSquare size={16} />} to="/discussions" count={discussions.reduce((n, x) => n + (x.unread || 0), 0)}>
+      <Tile title={t('discussions')} icon={<MessagesSquare size={16} />} to="/discussions" count={(d?.discussions as { unread_total?: number } | null)?.unread_total ?? discussions.reduce((n, x) => n + (x.unread || 0), 0)}>
         <ul className="space-y-1.5">
           {discussions.slice(0, 5).map((x) => (
             <li key={x.id}>

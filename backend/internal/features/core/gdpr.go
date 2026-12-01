@@ -37,6 +37,35 @@ type personalQuery struct {
 	optional bool
 }
 
+// queryFallbacks run instead of a personal query whose tables are partly missing.
+var queryFallbacks = map[string]string{"files": fmt.Sprintf(userFilesFallback, fileMetaColumns)}
+
+// visibleDocumentsCTE selects (as visible_documents) the documents in folders the user
+// may still open: parents-only folders, and everything below them, only for owners and
+// parents (the rule of the documents feature). Its only placeholder is the user ID.
+const visibleDocumentsCTE = `WITH RECURSIVE visible_folders (id, family_id, role) AS (
+		SELECT f.id, f.family_id, fm.role FROM document_folders f
+		JOIN family_members fm ON fm.family_id = f.family_id AND fm.user_id = ?
+		WHERE f.parent_id IS NULL AND (f.parents_only = FALSE OR fm.role IN ('owner', 'parent'))
+		UNION ALL
+		SELECT f.id, f.family_id, v.role FROM document_folders f
+		JOIN visible_folders v ON v.id = f.parent_id AND v.family_id = f.family_id
+		WHERE f.parents_only = FALSE OR v.role IN ('owner', 'parent')
+	), visible_documents AS (
+		SELECT d.id FROM documents d JOIN visible_folders v ON v.id = d.folder_id AND v.family_id = d.family_id
+	) `
+
+// userFilesQuery selects the files uploaded by the user, except files of documents the
+// user may no longer open.
+const userFilesQuery = visibleDocumentsCTE + `SELECT %s FROM files f WHERE f.created_by_user_id = ?
+	AND (f.owner_type <> 'document' OR f.owner_id IS NULL OR f.owner_id IN (SELECT id FROM visible_documents)) ORDER BY f.id`
+
+// userFilesFallback selects all files of the user. It is used when the documents
+// feature tables are missing: then there are no document files to hide.
+const fileMetaColumns = "f.id, f.owner_type, f.owner_id, f.original_name, f.file_type, f.file_size, f.created_at"
+
+const userFilesFallback = `SELECT %s FROM files f WHERE f.created_by_user_id = ? ORDER BY f.id`
+
 // personalQueries lists data that belongs to or was written by the user. Columns that
 // hold secrets (password and token hashes, URLs of private calendars) are left out.
 var personalQueries = []personalQuery{
@@ -55,7 +84,7 @@ var personalQueries = []personalQuery{
 	{"notification_prefs", `SELECT kind, in_app, email FROM notification_prefs WHERE user_id = ?`, false},
 	{"share_links", `SELECT id, family_id, target_type, target_id, permission, expires_at, revoked_at, created_at FROM share_links WHERE created_by_user_id = ? ORDER BY id`, false},
 	{"llm_usage", `SELECT id, family_id, purpose, model, input_tokens, output_tokens, success, created_at FROM llm_usage WHERE user_id = ? ORDER BY id`, false},
-	{"files", `SELECT id, owner_type, owner_id, original_name, file_type, file_size, created_at FROM files WHERE created_by_user_id = ?`, false},
+	{"files", fmt.Sprintf(userFilesQuery, fileMetaColumns), false},
 	{"events_created", `SELECT * FROM events WHERE created_by_user_id = ? OR updated_by_user_id = ? ORDER BY starts_at`, false},
 	{"event_participations", `SELECT * FROM event_participants WHERE user_id = ? ORDER BY id`, false},
 	{"event_confirmations", `SELECT * FROM event_confirmations WHERE user_id = ? OR requested_by_user_id = ? ORDER BY id`, false},
@@ -72,7 +101,7 @@ var personalQueries = []personalQuery{
 	{"child_profiles_updated", `SELECT * FROM child_profiles WHERE updated_by_user_id = ? ORDER BY person_id`, true},
 	{"child_records", `SELECT * FROM child_records WHERE created_by_user_id = ? ORDER BY id`, true},
 	{"document_folders", `SELECT * FROM document_folders WHERE created_by_user_id = ? ORDER BY id`, true},
-	{"documents", `SELECT * FROM documents WHERE created_by_user_id = ? ORDER BY id`, true},
+	{"documents", visibleDocumentsCTE + `SELECT d.* FROM documents d WHERE d.created_by_user_id = ? AND d.id IN (SELECT id FROM visible_documents) ORDER BY d.id`, true},
 	{"timetables", `SELECT * FROM timetables WHERE created_by_user_id = ? ORDER BY id`, true},
 	{"lists", `SELECT * FROM lists WHERE created_by_user_id = ? ORDER BY id`, true},
 	// Item texts only from lists the user may still open (the list visibility of the
@@ -201,6 +230,9 @@ func (h *handler) writePersonalExport(w io.Writer, userID int64) error {
 	data := map[string]any{"exported_at": time.Now().UTC()}
 	for _, q := range personalQueries {
 		list, err := queryRows(h.d.DB, q.query, userID)
+		if fallback, ok := queryFallbacks[q.name]; ok && isMissingTable(err) {
+			list, err = queryRows(h.d.DB, fallback, userID)
+		}
 		if err != nil {
 			if q.optional && isMissingTable(err) {
 				continue
@@ -239,7 +271,12 @@ func (h *handler) writePersonalExport(w io.Writer, userID int64) error {
 		Name string `db:"file_name"`
 		Orig string `db:"original_name"`
 	}
-	if err := h.d.DB.Select(&fileRows, `SELECT id, file_name, original_name FROM files WHERE created_by_user_id = ? ORDER BY id`, userID); err != nil {
+	err = h.d.DB.Select(&fileRows, fmt.Sprintf(userFilesQuery, "f.id, f.file_name, f.original_name"), userID, userID)
+	if isMissingTable(err) {
+		fileRows = nil
+		err = h.d.DB.Select(&fileRows, fmt.Sprintf(userFilesFallback, "f.id, f.file_name, f.original_name"), userID)
+	}
+	if err != nil {
 		return fmt.Errorf("export files: %w", err)
 	}
 	for _, f := range fileRows {

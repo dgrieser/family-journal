@@ -394,11 +394,27 @@ func (s *Service) CommitImport(scope services.AccessScope, req ImportRequest) (*
 		for _, r := range rows {
 			cr := ImportCommitRow{Contact: r.Contact, Skip: len(r.Errors) > 0}
 			for _, d := range matchKnown(r.Contact, known) {
-				if d.Reason != "name" {
+				if d.Reason == "name" {
+					continue
+				}
+				if d.ContactID == 0 {
+					// Same phone or website as a new contact earlier in this CSV.
+					cr.Skip = true
+				} else {
 					id := d.ContactID
 					cr.ExistingContactID = &id
-					break
 				}
+				break
+			}
+			if !cr.Skip && cr.ExistingContactID == nil {
+				// ID zero marks a new contact accepted from this CSV.
+				k := &knownContact{Host: WebsiteHost(r.Contact.Website), Phone: map[string]bool{}}
+				for _, p := range r.Contact.Phones {
+					if n := NormalizePhone(p.Number); n != "" {
+						k.Phone[n] = true
+					}
+				}
+				known = append(known, k)
 			}
 			commit = append(commit, cr)
 		}

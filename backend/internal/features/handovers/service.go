@@ -299,6 +299,14 @@ func (s *Service) Update(scope services.AccessScope, id int64, in Input) (*Hando
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// Whether child, place and time stay as stored: only then may a member who cannot
+	// edit the linked calendar event still save the handover.
+	var sameCalendarFields bool
+	if err := tx.QueryRowx(`SELECT event_id, (person_id <=> ?) AND (BINARY location <=> BINARY ?) AND scheduled_at = ?
+		FROM handovers WHERE id = ? AND family_id = ? FOR UPDATE`,
+		in.PersonID, v.location, v.scheduledAt, id, scope.FamilyID).Scan(&h.EventID, &sameCalendarFields); err != nil {
+		return nil, err
+	}
 	if _, err := tx.Exec(`UPDATE handovers SET person_id = ?, from_user_id = ?, to_user_id = ?, scheduled_at = ?, location = ?,
 			sleep = ?, health = ?, medication = ?, homework = ?, mood = ?, notes = ?, updated_at = UTC_TIMESTAMP()
 		WHERE id = ? AND family_id = ?`, in.PersonID, in.FromUserID, in.ToUserID, v.scheduledAt, v.location,
@@ -315,7 +323,9 @@ func (s *Service) Update(scope services.AccessScope, id int64, in Input) (*Hando
 		}
 	}
 	eventEditable := h.EventID == nil || canEditEvent(tx, scope, *h.EventID)
-	if !in.AddToCalendar && h.EventID != nil && !eventEditable {
+	// Without the right to edit the event, the handover may neither drop the event nor
+	// move away from it (the event would show another time, place or child).
+	if !eventEditable && (!in.AddToCalendar || !sameCalendarFields) {
 		return nil, services.ErrPermission
 	}
 	switch {
@@ -324,7 +334,7 @@ func (s *Service) Update(scope services.AccessScope, id int64, in Input) (*Hando
 			return nil, err
 		}
 	case in.AddToCalendar && h.EventID != nil && !eventEditable:
-		// Keep the event as it is; the handover itself is still updated.
+		// Calendar fields are unchanged (checked above): keep the event as it is.
 	case in.AddToCalendar && h.EventID != nil:
 		if _, err := tx.Exec(`UPDATE events SET title = ?, location = ?, starts_at = ?, ends_at = ?, updated_by_user_id = ?, updated_at = UTC_TIMESTAMP()
 			WHERE id = ? AND family_id = ?`, s.eventTitle(tx, scope, in.PersonID), v.location, v.scheduledAt, v.scheduledAt.Add(30*time.Minute),

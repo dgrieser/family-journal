@@ -79,6 +79,12 @@ func (r *Repository) UpdateFamily(f *models.Family) error {
 	if oldTZ == f.Timezone || err1 != nil || err2 != nil {
 		return tx.Commit()
 	}
+	// Timed series without their own zone repeat in the family zone. Pin them to the old
+	// zone, so occurrences and their stored exceptions keep matching.
+	if _, err := tx.Exec(`UPDATE events SET rrule_tz = ?
+		WHERE family_id = ? AND all_day = FALSE AND rrule IS NOT NULL AND rrule_tz IS NULL`, oldTZ, f.ID); err != nil {
+		return err
+	}
 	rebase := func(t time.Time) time.Time {
 		l := t.In(oldLoc)
 		return time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, newLoc).UTC()

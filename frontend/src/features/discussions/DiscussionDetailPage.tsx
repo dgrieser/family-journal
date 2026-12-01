@@ -196,7 +196,8 @@ const Composer = ({ discussionId, onSent }: { discussionId: number; onSent: () =
     setError(null);
     try {
       await api.post(`/discussions/${discussionId}/messages`, { text: text.trim() });
-      setText('');
+      // Keep what was typed while sending.
+      setText((draft) => (draft === text ? '' : draft));
       onSent();
     } catch (err) {
       setError(extractError(err, tc('error')));
@@ -287,6 +288,7 @@ const ParticipantsModal = ({ discussion, onClose, onDone }: { discussion: Discus
   const [error, setError] = useState<string | null>(null);
   const toggle = (uid: number) => setChosen((c) => (c.includes(uid) ? c.filter((x) => x !== uid) : [...c, uid]));
   const save = async () => {
+    if (!members.data) return;
     setSaving(true);
     try {
       // Former or ineligible members have no checkbox; never submit them.
@@ -308,7 +310,13 @@ const ParticipantsModal = ({ discussion, onClose, onDone }: { discussion: Discus
           <Button variant="secondary" onClick={onClose}>
             {tc('cancel')}
           </Button>
-          <Button onClick={save} loading={saving} disabled={chosen.length === 0}>
+          {members.error && (
+            <Button variant="secondary" onClick={() => void members.reload()} loading={members.loading}>
+              {tc('retry')}
+            </Button>
+          )}
+          {/* Without the member list, saving would drop every participant. */}
+          <Button onClick={save} loading={saving} disabled={chosen.length === 0 || !members.data || members.loading}>
             {tc('save')}
           </Button>
         </>

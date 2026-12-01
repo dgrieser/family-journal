@@ -218,7 +218,7 @@ export const OutcomeSheet = ({
             <div className="flex flex-wrap items-center gap-2">
               <span>{defaults.error}</span>
               <Button variant="secondary" size="sm" loading={defaults.loading} onClick={() => void defaults.reload()}>
-                {t('defaults_retry')}
+                {tc('retry')}
               </Button>
             </div>
           </Alert>

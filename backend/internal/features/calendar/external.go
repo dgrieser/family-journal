@@ -287,7 +287,7 @@ func (s *Service) SyncAllExternal(ctx context.Context, _ time.Time) error {
 	if err := s.DB.SelectContext(ctx, &ids, `SELECT c.id FROM external_calendars c
 		JOIN family_members fm ON fm.family_id = c.family_id AND fm.user_id = c.user_id
 		JOIN users u ON u.id = c.user_id AND u.active = TRUE
-		ORDER BY c.id`); err != nil {
+		ORDER BY c.last_sync_at, c.id`); err != nil {
 		return err
 	}
 	failed := 0
