@@ -2,8 +2,10 @@ package core
 
 import (
 	"archive/zip"
-	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -12,120 +14,291 @@ import (
 	"familyjournal/backend/internal/httpx"
 	"familyjournal/backend/internal/middleware"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/gofiber/fiber/v2"
+	"github.com/jmoiron/sqlx"
 )
 
 var (
-	exportMu   sync.Mutex
+	exportMu sync.Mutex
+	// lastExport holds the time of each user's last successful export.
 	lastExport = map[int64]time.Time{}
+	// exportRunning marks users whose export is being built right now.
+	exportRunning = map[int64]bool{}
 )
 
-// personalQueries lists data that belongs to or was written by the user. Tables of
-// features that are missing in a database are skipped.
-var personalQueries = []struct{ name, query string }{
-	{"user", `SELECT id, email, role, active, display_name, locale, created_at, updated_at FROM users WHERE id = ?`},
-	{"family_membership", `SELECT fm.family_id, f.name AS family_name, fm.role, fm.relationship, fm.created_at FROM family_members fm JOIN families f ON f.id = fm.family_id WHERE fm.user_id = ?`},
-	{"posts", `SELECT id, date, text, created_at, updated_at FROM posts WHERE user_id = ? ORDER BY date`},
-	{"merged_person_descriptions", `SELECT m.person_id, p.name AS person_name, m.description FROM merged_person_descriptions m JOIN persons p ON p.id = m.person_id WHERE m.created_by_user_id = ?`},
-	{"comments", `SELECT id, post_id, text, created_at, updated_at FROM comments WHERE user_id = ? ORDER BY created_at`},
-	{"notifications", `SELECT kind, title, body, link, read_at, created_at FROM notifications WHERE user_id = ? AND hidden = FALSE ORDER BY created_at`},
-	{"notification_prefs", `SELECT kind, in_app, email FROM notification_prefs WHERE user_id = ?`},
-	{"incidents", `SELECT * FROM incidents WHERE user_id = ? ORDER BY occurred_at`},
-	{"contact_attempts", `SELECT * FROM contact_attempts WHERE created_by_user_id = ? ORDER BY occurred_at`},
-	{"expenses", `SELECT * FROM expenses WHERE created_by_user_id = ? OR paid_by_user_id = ? ORDER BY spent_on`},
-	{"discussion_messages", `SELECT * FROM discussion_messages WHERE user_id = ? ORDER BY created_at`},
-	{"events_created", `SELECT * FROM events WHERE created_by_user_id = ? ORDER BY starts_at`},
-	{"files", `SELECT id, owner_type, owner_id, original_name, file_type, file_size, created_at FROM files WHERE created_by_user_id = ?`},
-	{"lists", `SELECT * FROM lists WHERE created_by_user_id = ? ORDER BY id`},
-	{"list_items", `SELECT * FROM list_items WHERE created_by_user_id = ? ORDER BY id`},
-	{"list_templates", `SELECT * FROM list_templates WHERE created_by_user_id = ? ORDER BY id`},
-	{"contacts", `SELECT * FROM contacts WHERE created_by_user_id = ? ORDER BY id`},
-	{"campaigns", `SELECT * FROM campaigns WHERE created_by_user_id = ? ORDER BY id`},
-	{"campaign_appointments", `SELECT * FROM campaign_appointments WHERE created_by_user_id = ? ORDER BY id`},
-	{"document_folders", `SELECT * FROM document_folders WHERE created_by_user_id = ? ORDER BY id`},
-	{"documents", `SELECT * FROM documents WHERE created_by_user_id = ? ORDER BY id`},
+// mysqlNoSuchTable is ER_NO_SUCH_TABLE.
+const mysqlNoSuchTable = 1146
+
+type personalQuery struct {
+	name, query string
+	// optional queries belong to features whose tables may be missing in an
+	// installation; such a missing table is skipped. Every other error fails the export.
+	optional bool
+}
+
+// personalQueries lists data that belongs to or was written by the user. Columns that
+// hold secrets (password and token hashes, URLs of private calendars) are left out.
+var personalQueries = []personalQuery{
+	{"user", `SELECT id, email, role, active, display_name, locale, created_at, updated_at FROM users WHERE id = ?`, false},
+	{"family_membership", `SELECT fm.family_id, f.name AS family_name, fm.role, fm.relationship, fm.created_at FROM family_members fm JOIN families f ON f.id = fm.family_id WHERE fm.user_id = ?`, false},
+	{"family_invites", `SELECT id, family_id, email, role, relationship, invited_by_user_id, accepted_by_user_id, expires_at, accepted_at, created_at FROM family_invites WHERE invited_by_user_id = ? OR accepted_by_user_id = ? ORDER BY id`, false},
+	{"persons", `SELECT id, name, description, is_child, created_at, updated_at FROM persons WHERE created_by_user_id = ? ORDER BY id`, false},
+	{"hashtags", `SELECT id, name, created_at FROM hashtags WHERE created_by_user_id = ? ORDER BY id`, false},
+	{"posts", `SELECT id, date, text, created_at, updated_at FROM posts WHERE user_id = ? ORDER BY date`, false},
+	// Attachments count for the member who uploaded them. Legacy rows without an
+	// uploader (from before migration 062) are attributed to the post author.
+	{"attachments", `SELECT a.id, a.post_id, a.file_name, a.file_type, a.file_size, a.created_at FROM attachments a JOIN posts p ON p.id = a.post_id WHERE COALESCE(a.uploaded_by_user_id, p.user_id) = ? ORDER BY a.id`, false},
+	{"merged_person_descriptions", `SELECT m.person_id, p.name AS person_name, m.description FROM merged_person_descriptions m JOIN persons p ON p.id = m.person_id WHERE m.created_by_user_id = ?`, false},
+	{"comments", `SELECT id, post_id, text, created_at, updated_at FROM comments WHERE user_id = ? ORDER BY created_at`, false},
+	{"notifications", `SELECT kind, title, body, link, read_at, created_at FROM notifications WHERE user_id = ? AND hidden = FALSE ORDER BY created_at`, false},
+	{"notification_prefs", `SELECT kind, in_app, email FROM notification_prefs WHERE user_id = ?`, false},
+	{"share_links", `SELECT id, family_id, target_type, target_id, permission, expires_at, revoked_at, created_at FROM share_links WHERE created_by_user_id = ? ORDER BY id`, false},
+	{"llm_usage", `SELECT id, family_id, purpose, model, input_tokens, output_tokens, success, created_at FROM llm_usage WHERE user_id = ? ORDER BY id`, false},
+	{"files", `SELECT id, owner_type, owner_id, original_name, file_type, file_size, created_at FROM files WHERE created_by_user_id = ?`, false},
+	{"events_created", `SELECT * FROM events WHERE created_by_user_id = ? OR updated_by_user_id = ? ORDER BY starts_at`, false},
+	{"event_participations", `SELECT * FROM event_participants WHERE user_id = ? ORDER BY id`, false},
+	{"event_confirmations", `SELECT * FROM event_confirmations WHERE user_id = ? OR requested_by_user_id = ? ORDER BY id`, false},
+	{"event_reminders", `SELECT * FROM event_reminders WHERE user_id = ? ORDER BY id`, false},
+	{"calendar_feeds", `SELECT id, family_id, name, filter, last_used_at, created_at FROM calendar_feeds WHERE user_id = ? ORDER BY id`, true},
+	{"external_calendars", `SELECT id, family_id, name, color, visibility, last_sync_at, last_error, created_at FROM external_calendars WHERE user_id = ? ORDER BY id`, true},
+	{"contacts", `SELECT * FROM contacts WHERE created_by_user_id = ? OR updated_by_user_id = ? ORDER BY id`, true},
+	{"campaigns", `SELECT * FROM campaigns WHERE created_by_user_id = ? ORDER BY id`, true},
+	{"contact_attempts", `SELECT * FROM contact_attempts WHERE created_by_user_id = ? ORDER BY occurred_at`, true},
+	{"campaign_appointments", `SELECT * FROM campaign_appointments WHERE created_by_user_id = ? ORDER BY id`, true},
+	{"child_profiles_updated", `SELECT * FROM child_profiles WHERE updated_by_user_id = ? ORDER BY person_id`, true},
+	{"child_records", `SELECT * FROM child_records WHERE created_by_user_id = ? ORDER BY id`, true},
+	{"document_folders", `SELECT * FROM document_folders WHERE created_by_user_id = ? ORDER BY id`, true},
+	{"documents", `SELECT * FROM documents WHERE created_by_user_id = ? ORDER BY id`, true},
+	{"timetables", `SELECT * FROM timetables WHERE created_by_user_id = ? ORDER BY id`, true},
+	{"lists", `SELECT * FROM lists WHERE created_by_user_id = ? ORDER BY id`, true},
+	{"list_items", `SELECT * FROM list_items WHERE created_by_user_id = ? OR assignee_user_id = ? OR done_by_user_id = ? ORDER BY id`, true},
+	{"list_templates", `SELECT * FROM list_templates WHERE created_by_user_id = ? ORDER BY id`, true},
+	{"handovers", `SELECT * FROM handovers WHERE created_by_user_id = ? OR from_user_id = ? OR to_user_id = ? OR done_by_user_id = ? ORDER BY scheduled_at`, true},
+	{"handover_settings", `SELECT * FROM handover_settings WHERE user_id = ?`, true},
+	{"expense_category_shares", `SELECT * FROM expense_category_shares WHERE user_id = ? ORDER BY id`, true},
+	{"expense_plans", `SELECT * FROM expense_plans WHERE created_by_user_id = ? OR paid_by_user_id = ? ORDER BY id`, true},
+	{"expense_plan_shares", `SELECT * FROM expense_plan_shares WHERE user_id = ? ORDER BY id`, true},
+	{"expenses", `SELECT * FROM expenses WHERE created_by_user_id = ? OR paid_by_user_id = ? ORDER BY spent_on`, true},
+	{"expense_shares", `SELECT * FROM expense_shares WHERE user_id = ? ORDER BY id`, true},
+	{"discussions", `SELECT * FROM discussions WHERE created_by = ? OR closed_by = ? ORDER BY id`, true},
+	{"discussion_participations", `SELECT * FROM discussion_participants WHERE user_id = ? ORDER BY discussion_id`, true},
+	{"discussion_messages", `SELECT * FROM discussion_messages WHERE user_id = ? ORDER BY created_at`, true},
+	{"discussion_reads", `SELECT * FROM discussion_reads WHERE user_id = ? ORDER BY discussion_id`, true},
+	{"incidents", `SELECT * FROM incidents WHERE user_id = ? ORDER BY occurred_at`, true},
+}
+
+// errExportBusy is returned while an export of the same user is being built.
+var errExportBusy = fiber.NewError(fiber.StatusTooManyRequests, "an export is already running")
+
+// beginExport reserves the export slot of a user. Only a successful export counts
+// toward the hourly allowance (see finishExport).
+func beginExport(userID int64) error {
+	exportMu.Lock()
+	defer exportMu.Unlock()
+	if exportRunning[userID] {
+		return errExportBusy
+	}
+	if t, ok := lastExport[userID]; ok && time.Since(t) < time.Hour {
+		return fiber.NewError(fiber.StatusTooManyRequests, "one export per hour")
+	}
+	exportRunning[userID] = true
+	return nil
+}
+
+func finishExport(userID int64, success bool) {
+	exportMu.Lock()
+	defer exportMu.Unlock()
+	delete(exportRunning, userID)
+	if success {
+		lastExport[userID] = time.Now()
+	}
+}
+
+// tempArchive is the export archive on disk. Where the system allows it, the file is
+// unlinked right away and lives only as long as its descriptor, so nothing remains on
+// disk even if the process dies. Otherwise Close removes it, so the response stream
+// cleans up once it has been sent.
+type tempArchive struct {
+	*os.File
+	unlinked bool
+}
+
+func newTempArchive() (*tempArchive, error) {
+	f, err := os.CreateTemp("", "fj-export-*.zip")
+	if err != nil {
+		return nil, err
+	}
+	return &tempArchive{File: f, unlinked: os.Remove(f.Name()) == nil}, nil
+}
+
+func (t *tempArchive) Close() error {
+	err := t.File.Close()
+	if !t.unlinked {
+		if rmErr := os.Remove(t.Name()); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) && err == nil {
+			err = rmErr
+		}
+	}
+	return err
 }
 
 func (h *handler) gdprExport(c *fiber.Ctx) error {
-	scope := middleware.Scope(c)
-	exportMu.Lock()
-	if t, ok := lastExport[scope.UserID]; ok && time.Since(t) < time.Hour {
-		exportMu.Unlock()
-		return fiber.NewError(fiber.StatusTooManyRequests, "one export per hour")
+	userID := middleware.Scope(c).UserID
+	if err := beginExport(userID); err != nil {
+		return err
 	}
-	lastExport[scope.UserID] = time.Now()
-	exportMu.Unlock()
+	success := false
+	defer func() { finishExport(userID, success) }()
 
-	data := map[string]any{"exported_at": time.Now().UTC()}
-	for _, q := range personalQueries {
-		args := []any{scope.UserID}
-		if n := countPlaceholders(q.query); n > 1 {
-			for i := 1; i < n; i++ {
-				args = append(args, scope.UserID)
-			}
-		}
-		rows, err := h.d.DB.Queryx(q.query, args...)
-		if err != nil {
-			continue // table does not exist in this installation
-		}
-		var list []map[string]any
-		for rows.Next() {
-			row := map[string]any{}
-			if err := rows.MapScan(row); err != nil {
-				continue
-			}
-			for k, v := range row {
-				if b, ok := v.([]byte); ok {
-					row[k] = string(b)
-				}
-			}
-			list = append(list, row)
-		}
-		rows.Close()
-		data[q.name] = list
-	}
-
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	w, err := zw.Create("data.json")
+	archive, err := newTempArchive()
 	if err != nil {
 		return httpx.Error(err, "failed to build export")
 	}
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(data); err != nil {
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			_ = archive.Close()
+		}
+	}()
+
+	if err := h.writePersonalExport(archive.File, userID); err != nil {
 		return httpx.Error(err, "failed to build export")
 	}
-	// Uploaded files of the user (generic files and attachments of own posts).
+	size, err := archive.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return httpx.Error(err, "failed to build export")
+	}
+	if _, err := archive.Seek(0, io.SeekStart); err != nil {
+		return httpx.Error(err, "failed to build export")
+	}
+	httpx.Attachment(c, "family-journal-export-"+time.Now().Format("2006-01-02")+".zip", "application/zip")
+	// The response body closes (and so removes) the archive after it has been sent.
+	handedOff = true
+	success = true
+	return c.SendStream(archive, int(size))
+}
+
+// writePersonalExport writes the ZIP archive of a user's personal data to w. File
+// contents are streamed, so memory use does not grow with the size of the uploads.
+func (h *handler) writePersonalExport(w io.Writer, userID int64) error {
+	data := map[string]any{"exported_at": time.Now().UTC()}
+	for _, q := range personalQueries {
+		list, err := queryRows(h.d.DB, q.query, userID)
+		if err != nil {
+			if q.optional && isMissingTable(err) {
+				continue
+			}
+			return fmt.Errorf("export %s: %w", q.name, err)
+		}
+		data[q.name] = list
+	}
+
+	zw := zip.NewWriter(w)
+	dw, err := zw.Create("data.json")
+	if err != nil {
+		return err
+	}
+	enc := json.NewEncoder(dw)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(data); err != nil {
+		return err
+	}
+
+	var missing []string
+	add := func(path, name string) error {
+		err := addFile(zw, path, name)
+		if errors.Is(err, os.ErrNotExist) {
+			// A file whose database row outlived it cannot be exported; the archive
+			// says so instead of failing every future export of the user.
+			missing = append(missing, name)
+			return nil
+		}
+		return err
+	}
+
+	// Uploaded files of the user (generic files and journal attachments).
 	var fileRows []struct {
 		ID   int64  `db:"id"`
 		Name string `db:"file_name"`
 		Orig string `db:"original_name"`
 	}
-	_ = h.d.DB.Select(&fileRows, `SELECT id, file_name, original_name FROM files WHERE created_by_user_id = ?`, scope.UserID)
+	if err := h.d.DB.Select(&fileRows, `SELECT id, file_name, original_name FROM files WHERE created_by_user_id = ? ORDER BY id`, userID); err != nil {
+		return fmt.Errorf("export files: %w", err)
+	}
 	for _, f := range fileRows {
-		addFile(zw, filepath.Join(h.d.Files.Dir, filepath.Base(f.Name)), "files/"+itoa(f.ID)+"-"+filepath.Base(f.Orig))
+		if err := add(filepath.Join(h.d.Files.Dir, filepath.Base(f.Name)), "files/"+itoa(f.ID)+"-"+filepath.Base(f.Orig)); err != nil {
+			return err
+		}
 	}
 	var attachments []string
-	_ = h.d.DB.Select(&attachments, `SELECT a.file_name FROM attachments a JOIN posts p ON p.id = a.post_id WHERE p.user_id = ?`, scope.UserID)
+	if err := h.d.DB.Select(&attachments, `SELECT a.file_name FROM attachments a JOIN posts p ON p.id = a.post_id
+		WHERE COALESCE(a.uploaded_by_user_id, p.user_id) = ? ORDER BY a.id`, userID); err != nil {
+		return fmt.Errorf("export attachments: %w", err)
+	}
 	for _, name := range attachments {
-		addFile(zw, filepath.Join(h.d.Config.UploadDir, filepath.Base(name)), "attachments/"+filepath.Base(name))
+		if err := add(filepath.Join(h.d.Config.UploadDir, filepath.Base(name)), "attachments/"+filepath.Base(name)); err != nil {
+			return err
+		}
 	}
-	if err := zw.Close(); err != nil {
-		return httpx.Error(err, "failed to build export")
+	if len(missing) > 0 {
+		mw, err := zw.Create("missing_files.json")
+		if err != nil {
+			return err
+		}
+		if err := json.NewEncoder(mw).Encode(missing); err != nil {
+			return err
+		}
 	}
-	httpx.Attachment(c, "family-journal-export-"+time.Now().Format("2006-01-02")+".zip", "application/zip")
-	return c.Send(buf.Bytes())
+	return zw.Close()
 }
 
-func addFile(zw *zip.Writer, path, name string) {
-	b, err := os.ReadFile(path)
+// queryRows runs a personal query with the user ID for every placeholder.
+func queryRows(db *sqlx.DB, query string, userID int64) ([]map[string]any, error) {
+	args := make([]any, countPlaceholders(query))
+	for i := range args {
+		args[i] = userID
+	}
+	rows, err := db.Queryx(query, args...)
 	if err != nil {
-		return
+		return nil, err
 	}
-	if w, err := zw.Create(name); err == nil {
-		_, _ = w.Write(b)
+	defer rows.Close()
+	list := []map[string]any{}
+	for rows.Next() {
+		row := map[string]any{}
+		if err := rows.MapScan(row); err != nil {
+			return nil, err
+		}
+		for k, v := range row {
+			if b, ok := v.([]byte); ok {
+				row[k] = string(b)
+			}
+		}
+		list = append(list, row)
 	}
+	return list, rows.Err()
+}
+
+func isMissingTable(err error) bool {
+	var me *mysql.MySQLError
+	return errors.As(err, &me) && me.Number == mysqlNoSuchTable
+}
+
+// addFile copies the file at path into the archive under name.
+func addFile(zw *zip.Writer, path, name string) error {
+	src, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	w, err := zw.Create(name)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(w, src); err != nil {
+		return fmt.Errorf("copy %s: %w", name, err)
+	}
+	return nil
 }
 
 func countPlaceholders(q string) int {

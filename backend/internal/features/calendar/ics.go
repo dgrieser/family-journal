@@ -242,10 +242,6 @@ func parseICS(data []byte, loc *time.Location) ([]importedEvent, int, error) {
 	var overrides []override
 	skipped := 0
 	for _, ve := range cal.Events() {
-		if len(masters) >= maxImportEvents {
-			skipped++
-			continue
-		}
 		uid := propValue(&ve.ComponentBase, ics.ComponentPropertyUniqueId)
 		status := strings.ToUpper(propValue(&ve.ComponentBase, ics.ComponentPropertyStatus))
 		if rid := ve.GetProperty(ics.ComponentPropertyRecurrenceId); rid != nil {
@@ -274,6 +270,12 @@ func parseICS(data []byte, loc *time.Location) ([]importedEvent, int, error) {
 				d.Location = &empty
 			}
 			overrides = append(overrides, override{uid: uid, original: orig, data: *d})
+			continue
+		}
+		// The limit applies to new masters only; overrides (above) and later versions of
+		// an accepted UID are still read, so cancellations after the last master apply.
+		if _, known := index[uid]; len(masters) >= maxImportEvents && (uid == "" || !known) {
+			skipped++
 			continue
 		}
 		d, err := readEventData(&ve.ComponentBase, loc)
@@ -416,7 +418,8 @@ func readEventData(cb *ics.ComponentBase, loc *time.Location) (*eventData, error
 		first := strings.TrimSpace(strings.Split(v, ",")[0])
 		d.Category = trimPtr(&first, 60)
 	}
-	if strings.EqualFold(propValue(cb, ics.ComponentPropertyClass), "PRIVATE") {
+	// CONFIDENTIAL is at least as restricted as PRIVATE; both stay with the owner.
+	if class := propValue(cb, ics.ComponentPropertyClass); strings.EqualFold(class, "PRIVATE") || strings.EqualFold(class, "CONFIDENTIAL") {
 		d.Visibility = "private"
 	}
 	if rr := propValue(cb, ics.ComponentPropertyRrule); rr != "" {

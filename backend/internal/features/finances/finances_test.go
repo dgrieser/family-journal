@@ -420,3 +420,104 @@ func TestReceiptUpload(t *testing.T) {
 		t.Fatal("receipt file left after deleting the expense")
 	}
 }
+
+func TestInactiveMembersAreNotSplit(t *testing.T) {
+	f := newFixture(t)
+	clara := addMember(t, f.db, f.owner.Family, "parent", "Clara")
+	// Booked while Clara was active: split between three.
+	old, err := f.s.CreateExpense(f.owner, ExpenseInput{Title: "Alt", AmountCents: 9000, SpentOn: "2026-10-01", SplitMode: SplitEqual})
+	if err != nil || len(old.Shares) != 3 {
+		t.Fatalf("three-way split: %+v %v", old, err)
+	}
+	byClara, err := f.s.CreateExpense(clara, ExpenseInput{Title: "Von Clara", AmountCents: 3000, SpentOn: "2026-10-02", SplitMode: SplitEqual})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.s.CreatePlan(f.owner, PlanInput{Title: "Verein", AmountCents: 3000, Interval: "monthly", StartOn: "2026-12-01"}, time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`UPDATE users SET active = FALSE WHERE id = ?`, clara.UserID); err != nil {
+		t.Fatal(err)
+	}
+
+	e, err := f.s.CreateExpense(f.owner, ExpenseInput{Title: "Neu", AmountCents: 1000, SpentOn: "2026-11-01", SplitMode: SplitEqual})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Shares) != 2 {
+		t.Fatalf("inactive member got a share: %+v", e.Shares)
+	}
+	if _, err := f.s.CreateExpense(f.owner, ExpenseInput{Title: "x", AmountCents: 100, SpentOn: "2026-11-01", SplitMode: SplitCustom,
+		Shares: []Share{{UserID: f.owner.UserID, BasisPoints: 5000}, {UserID: clara.UserID, BasisPoints: 5000}}}); err == nil {
+		t.Fatal("custom share for inactive member accepted")
+	}
+	if _, err := f.s.CreateExpense(f.owner, ExpenseInput{Title: "x", AmountCents: 100, SpentOn: "2026-11-01", PaidByUserID: &clara.UserID}); err == nil {
+		t.Fatal("inactive payer accepted for a new expense")
+	}
+
+	// Recurring bookings split between the active members only.
+	if err := f.s.RunPlans(context.Background(), time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	var planShares int
+	if err := f.db.Get(&planShares, `SELECT COUNT(*) FROM expense_shares s JOIN expenses e ON e.id = s.expense_id WHERE e.plan_id = ?`, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if planShares != 2 {
+		t.Fatalf("plan booking shares: %d", planShares)
+	}
+
+	// Historical expenses keep their split and payer when edited.
+	upd, err := f.s.UpdateExpense(f.owner, old.ID, ExpenseInput{Title: "Alt (korrigiert)", AmountCents: 9000, SpentOn: "2026-10-01", SplitMode: SplitEqual})
+	if err != nil || len(upd.Shares) != 3 {
+		t.Fatalf("historical split changed: %+v %v", upd, err)
+	}
+	if _, err := f.s.UpdateExpense(f.owner, byClara.ID, ExpenseInput{Title: "Von Clara", AmountCents: 3500, SpentOn: "2026-10-02", PaidByUserID: &clara.UserID, SplitMode: SplitEqual}); err != nil {
+		t.Fatalf("historical payer rejected: %v", err)
+	}
+}
+
+func TestExpensePageTotalsCoverWholeFilter(t *testing.T) {
+	f := newFixture(t)
+	for i, in := range []ExpenseInput{
+		{Title: "a", AmountCents: 1000, SpentOn: "2026-11-01"},
+		{Title: "b", AmountCents: 2000, SpentOn: "2026-11-02"},
+		{Title: "c", AmountCents: 3000, SpentOn: "2026-11-03", Currency: "CHF"},
+		{Title: "d", AmountCents: 4000, SpentOn: "2026-11-04"},
+		{Title: "e", AmountCents: 5000, SpentOn: "2025-01-01"},
+	} {
+		if _, err := f.s.CreateExpense(f.owner, in); err != nil {
+			t.Fatalf("%d: %v", i, err)
+		}
+	}
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	p1, err := f.s.ExpensePage(f.owner, ExpenseFilter{From: &from, Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p1.Items) != 2 || p1.Items[0].Title != "d" || p1.TotalCount != 4 || !p1.HasMore || len(p1.Items[0].Shares) != 2 {
+		t.Fatalf("first page: %+v", p1)
+	}
+	sums := map[string]CurrencyTotal{}
+	for _, c := range p1.Totals {
+		sums[c.Currency] = c
+	}
+	if len(sums) != 2 || sums["EUR"].AmountCents != 7000 || sums["EUR"].Count != 3 || sums["CHF"].AmountCents != 3000 || p1.Totals[0].Currency != "EUR" {
+		t.Fatalf("totals: %+v", p1.Totals)
+	}
+	p2, err := f.s.ExpensePage(f.owner, ExpenseFilter{From: &from, Limit: 2, Offset: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p2.Items) != 2 || p2.Items[0].Title != "b" || p2.Items[1].Title != "a" || p2.HasMore || p2.TotalCount != 4 {
+		t.Fatalf("second page: %+v", p2)
+	}
+	if _, err := f.s.ExpensePage(f.caregiver, ExpenseFilter{}); !errors.Is(err, services.ErrPermission) {
+		t.Fatalf("caregiver: %v", err)
+	}
+	empty, err := f.s.ExpensePage(f.owner, ExpenseFilter{CategoryID: 999999})
+	if err != nil || empty.TotalCount != 0 || empty.Items == nil || empty.Totals == nil || empty.HasMore {
+		t.Fatalf("empty page: %+v %v", empty, err)
+	}
+}

@@ -338,7 +338,8 @@ const TransferTab = ({ onChanged }: { onChanged: () => void }) => {
     }
   };
   const exportRange = async () => {
-    if (to <= from) {
+    // The end date is inclusive: a single day (to === from) is a valid range.
+    if (!from || !to || to < from) {
       setMessage({ tone: 'error', text: t('error_range') });
       return;
     }

@@ -11,8 +11,11 @@ import { userName, type FamilyMember } from '../../types';
 import { extractError } from '../../utils/apiError';
 import { CategoriesModal } from './CategoriesModal';
 import { ExpenseForm } from './ExpenseForm';
-import type { Category, Expense } from './types';
+import type { Category, Expense, ExpenseList } from './types';
 import { categoryLabel } from './utils';
+
+/** Expenses per request; further pages load on demand. */
+const PAGE_SIZE = 100;
 
 export const ExpensesTab = ({ categories, members, reloadCategories }: { categories: Category[]; members: FamilyMember[]; reloadCategories: () => void }) => {
   const { t } = useTranslation('finances');
@@ -26,24 +29,62 @@ export const ExpensesTab = ({ categories, members, reloadCategories }: { categor
   const [remove, setRemove] = useState<Expense | null>(null);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const list = useAsync(
-    () =>
-      api
-        .get<Expense[]>('/expenses', {
-          params: { from: from || undefined, to: to || undefined, category_id: categoryId ?? undefined, person_id: personId ?? undefined, paid_by: paidBy ?? undefined },
-        })
-        .then((r) => r.data),
-    [from, to, categoryId, personId, paidBy],
-  );
-  const expenses = list.data ?? [];
-  const total = expenses.reduce((a, e) => a + (e.currency === expenses[0]?.currency ? e.amount_cents : 0), 0);
+  const filterKey = JSON.stringify([from, to, categoryId, personId, paidBy]);
+  const fetchPage = (offset: number) =>
+    api
+      .get<ExpenseList>('/expenses', {
+        params: {
+          paged: true,
+          offset,
+          limit: PAGE_SIZE,
+          from: from || undefined,
+          to: to || undefined,
+          category_id: categoryId ?? undefined,
+          person_id: personId ?? undefined,
+          paid_by: paidBy ?? undefined,
+        },
+      })
+      .then((r) => r.data);
+  const list = useAsync(() => fetchPage(0), [from, to, categoryId, personId, paidBy]);
+  // Pages loaded with "load more" belong to one filter and the first page they follow.
+  const [more, setMore] = useState<{ key: string; base: ExpenseList; items: Expense[]; page: ExpenseList } | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const first = list.data;
+  const extra = more && first && more.key === filterKey && more.base === first ? more : null;
+  const expenses = [...(first?.items ?? []), ...(extra?.items ?? [])];
+  const latest = extra?.page ?? first;
+  const totalCount = latest?.total_count ?? 0;
+  const totals = latest?.totals ?? [];
+  const hasMore = latest?.has_more ?? false;
+
+  const loadMore = async () => {
+    if (!first || loadingMore) return;
+    const key = filterKey;
+    setLoadingMore(true);
+    try {
+      const page = await fetchPage(expenses.length);
+      setMore((m) => {
+        const prev = m && m.key === key && m.base === first ? m.items : [];
+        const seen = new Set([...first.items, ...prev].map((e) => e.id));
+        return { key, base: first, items: [...prev, ...page.items.filter((e) => !seen.has(e.id))], page };
+      });
+    } catch (err) {
+      setError(extractError(err, tc('error')));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+  const reload = () => {
+    setMore(null);
+    void list.reload();
+  };
 
   const doRemove = async () => {
     if (!remove) return;
     try {
       await api.delete(`/expenses/${remove.id}`);
       setForm(null);
-      void list.reload();
+      reload();
     } catch (err) {
       setError(extractError(err, tc('error')));
     }
@@ -117,7 +158,15 @@ export const ExpensesTab = ({ categories, members, reloadCategories }: { categor
       ) : (
         <>
           <p className="text-sm text-stone-500">
-            {t('expense_count', { count: expenses.length })} · {t('sum')}: <span className="font-semibold text-stone-800">{formatMoney(total, expenses[0]?.currency)}</span>
+            {t('expense_count', { count: totalCount })} · {t('sum')}:{' '}
+            {totals.map((c, i) => (
+              <span key={c.currency}>
+                {i > 0 && ' · '}
+                <span className="font-semibold text-stone-800">{formatMoney(c.amount_cents, c.currency)}</span>
+                {totals.length > 1 && <> ({t('expense_count', { count: c.count })})</>}
+              </span>
+            ))}
+            {expenses.length < totalCount && <> · {t('showing_x_of_y', { shown: expenses.length, total: totalCount })}</>}
           </p>
           <Card padded={false}>
             <ul className="divide-y divide-stone-100">
@@ -144,6 +193,13 @@ export const ExpensesTab = ({ categories, members, reloadCategories }: { categor
               ))}
             </ul>
           </Card>
+          {hasMore && (
+            <div className="flex justify-center">
+              <Button variant="secondary" loading={loadingMore} onClick={() => void loadMore()}>
+                {t('load_more')}
+              </Button>
+            </div>
+          )}
         </>
       )}
       {form && (
@@ -155,7 +211,7 @@ export const ExpensesTab = ({ categories, members, reloadCategories }: { categor
           onDelete={setRemove}
           onSaved={() => {
             setForm(null);
-            void list.reload();
+            reload();
           }}
         />
       )}
@@ -166,7 +222,7 @@ export const ExpensesTab = ({ categories, members, reloadCategories }: { categor
           onClose={() => setCategoriesOpen(false)}
           onChanged={() => {
             reloadCategories();
-            void list.reload();
+            reload();
           }}
         />
       )}

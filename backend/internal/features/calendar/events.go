@@ -398,6 +398,11 @@ func (s *Service) Update(scope services.AccessScope, id int64, in EventInput) (*
 	if in.Visibility == "private" && ev.Visibility != "private" && (ev.CreatedBy == nil || *ev.CreatedBy != scope.UserID) {
 		return nil, httpx.Invalid("only the creator can make an event private")
 	}
+	// A handover event mirrors its time and place into the shared handover record, which
+	// every member can read (and reminders email). A private edit would leak through it.
+	if in.Visibility == "private" && linkedHandover(ev) {
+		return nil, httpx.Invalid("a handover event cannot be private")
+	}
 	mode, err := normScope(in.Scope)
 	if err != nil {
 		return nil, err
@@ -498,7 +503,7 @@ func (s *Service) updateAll(scope services.AccessScope, ev *Event, d *eventData,
 		}
 		// A planned handover follows its calendar event (time and place), so reminders
 		// and the dashboard agree with the calendar.
-		if ev.Source == "handover" && ev.SourceRef != nil && strings.HasPrefix(*ev.SourceRef, "handover:") {
+		if linkedHandover(ev) {
 			if hid, err := strconv.ParseInt(strings.TrimPrefix(*ev.SourceRef, "handover:"), 10, 64); err == nil {
 				if _, err := tx.Exec(`UPDATE handovers SET scheduled_at = ?, location = ?, updated_at = UTC_TIMESTAMP()
 					WHERE id = ? AND family_id = ? AND status = 'planned'`, start.UTC(), d.Location, hid, scope.FamilyID); err != nil {
@@ -524,6 +529,11 @@ func (s *Service) updateAll(scope services.AccessScope, ev *Event, d *eventData,
 		}
 		return fixExceptions(tx, ev, start, d, shifted, loc)
 	})
+}
+
+// linkedHandover reports whether the event is the calendar entry of a handover.
+func linkedHandover(ev *Event) bool {
+	return ev.Source == "handover" && ev.SourceRef != nil && strings.HasPrefix(*ev.SourceRef, "handover:")
 }
 
 // fixExceptions moves exceptions with a shifted series and drops those that no longer
@@ -559,11 +569,8 @@ func fixExceptions(tx *sqlx.Tx, old *Event, newStart time.Time, d *eventData, sh
 		if shifted {
 			// Overrides that only kept the original slot (e.g. renamed occurrences)
 			// follow the series to its new time.
-			if exc.StartsAt != nil && exc.EndsAt != nil && exc.StartsAt.Equal(exc.OriginalStart) &&
-				exc.EndsAt.Equal(occurrenceEnd(old, exc.OriginalStart, loc)) {
-				if _, err := tx.Exec(`UPDATE event_exceptions SET starts_at = NULL, ends_at = NULL WHERE id = ?`, exc.ID); err != nil {
-					return err
-				}
+			if err := releaseOriginalSlot(tx, old, exc, loc); err != nil {
+				return err
 			}
 			moves = append(moves, move{id: exc.ID, orig: orig})
 		}
@@ -579,6 +586,18 @@ func fixExceptions(tx *sqlx.Tx, old *Event, newStart time.Time, d *eventData, sh
 		}
 	}
 	return nil
+}
+
+// releaseOriginalSlot clears the stored times of an exception that only repeats the
+// original slot of its occurrence in old (e.g. a renamed occurrence), so it inherits the
+// times of the series it now belongs to. Genuinely rescheduled occurrences keep theirs.
+func releaseOriginalSlot(tx *sqlx.Tx, old *Event, exc Exception, loc *time.Location) error {
+	if exc.StartsAt == nil || exc.EndsAt == nil || !exc.StartsAt.Equal(exc.OriginalStart) ||
+		!exc.EndsAt.Equal(occurrenceEnd(old, exc.OriginalStart, loc)) {
+		return nil
+	}
+	_, err := tx.Exec(`UPDATE event_exceptions SET starts_at = NULL, ends_at = NULL WHERE id = ?`, exc.ID)
+	return err
 }
 
 // updateThis changes a single occurrence. Title, description, location and times are
@@ -756,6 +775,10 @@ func carryExceptions(tx *sqlx.Tx, old *Event, newID int64, d *eventData, occ tim
 				return err
 			}
 			continue
+		}
+		// Overrides that only kept their original slot follow the new series' timing.
+		if err := releaseOriginalSlot(tx, old, exc, family); err != nil {
+			return err
 		}
 		// The new series has no exceptions yet and the shift keeps keys distinct, so
 		// moving one row at a time cannot collide with the unique key.

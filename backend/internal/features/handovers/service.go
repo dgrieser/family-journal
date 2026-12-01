@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"familyjournal/backend/internal/features/lists"
 	"familyjournal/backend/internal/httpx"
@@ -614,14 +615,10 @@ func (s *Service) Complete(scope services.AccessScope, id int64) (*Handover, err
 	if h.Status == "done" {
 		return nil, httpx.Invalid("handover is already completed")
 	}
-	res, err := s.DB.Exec(`UPDATE handovers SET status = 'done', done_at = UTC_TIMESTAMP(), done_by_user_id = ?, updated_at = UTC_TIMESTAMP()
-		WHERE id = ? AND family_id = ? AND status = 'planned'`, scope.UserID, id, scope.FamilyID)
-	if err != nil {
-		return nil, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return nil, httpx.Invalid("handover is already completed")
-	}
+	// The journal entry is written first: if it fails, the handover stays planned and
+	// the user can retry. If completing then fails (or another request completed the
+	// handover in between), the entry is removed again.
+	var postID *int64
 	if s.Journal != nil && scope.Can(services.CapJournalWrite) {
 		loc := scope.Location()
 		local := h.ScheduledAt.In(loc)
@@ -630,10 +627,27 @@ func (s *Service) Complete(scope services.AccessScope, id int64) (*Handover, err
 			Text: journalText(scope.Locale, h, loc),
 		}
 		if err := s.Journal.CreateOrUpdatePost(scope, post); err != nil {
-			log.Printf("handover %d: journal entry: %v", id, err)
-		} else if _, err := s.DB.Exec(`UPDATE handovers SET post_id = ? WHERE id = ?`, post.ID, id); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("handover %d: journal entry: %w", id, err)
 		}
+		postID = &post.ID
+	}
+	dropPost := func() {
+		if postID == nil {
+			return
+		}
+		if err := s.Journal.DeletePost(scope, *postID); err != nil {
+			log.Printf("handover %d: remove journal entry %d: %v", id, *postID, err)
+		}
+	}
+	res, err := s.DB.Exec(`UPDATE handovers SET status = 'done', done_at = UTC_TIMESTAMP(), done_by_user_id = ?, post_id = COALESCE(?, post_id), updated_at = UTC_TIMESTAMP()
+		WHERE id = ? AND family_id = ? AND status = 'planned'`, scope.UserID, postID, id, scope.FamilyID)
+	if err != nil {
+		dropPost()
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		dropPost()
+		return nil, httpx.Invalid("handover is already completed")
 	}
 	s.notifyDone(scope, h)
 	return s.load(scope.FamilyID, id)
@@ -699,7 +713,22 @@ func journalText(locale string, h *Handover, loc *time.Location) string {
 			line("label_"+dir, &joined)
 		}
 	}
-	return strings.TrimRight(b.String(), "\n")
+	return clipBytes(strings.TrimRight(b.String(), "\n"), maxPostBytes)
+}
+
+// maxPostBytes keeps journal summaries well inside the posts.text column (TEXT, 65535 bytes).
+const maxPostBytes = 60000
+
+// clipBytes shortens s to at most n bytes on a character boundary, marking the cut.
+func clipBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	cut := n - len("…")
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
 }
 
 func (s *Service) notifyDone(scope services.AccessScope, h *Handover) {

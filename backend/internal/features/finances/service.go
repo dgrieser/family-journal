@@ -29,10 +29,26 @@ func NewService(d *platform.Deps) *Service { return &Service{d: d, db: d.DB} }
 
 var currencyRe = regexp.MustCompile(`^[A-Z]{3}$`)
 
-// splitMembers returns the user IDs of owners and parents: they share the costs.
-func (s *Service) splitMembers(familyID int64) ([]int64, error) {
+// activeSplitMembersQuery selects the owners and parents with an active account, the
+// same members the family member list shows. Only they take part in new bookings.
+const activeSplitMembersQuery = `SELECT fm.user_id FROM family_members fm JOIN users u ON u.id = fm.user_id
+	WHERE fm.family_id = ? AND fm.role IN ('owner','parent') AND u.active = TRUE ORDER BY fm.user_id`
+
+// splitMembers returns the user IDs of the active owners and parents: they share the
+// costs. keep adds owners and parents that are inactive (deactivated accounts), so an
+// edited expense can keep the payer and shares it already has.
+func (s *Service) splitMembers(familyID int64, keep ...int64) ([]int64, error) {
 	var ids []int64
-	err := s.db.Select(&ids, `SELECT user_id FROM family_members WHERE family_id = ? AND role IN ('owner','parent') ORDER BY user_id`, familyID)
+	if len(keep) == 0 {
+		err := s.db.Select(&ids, activeSplitMembersQuery, familyID)
+		return ids, err
+	}
+	q, args, err := sqlx.In(`SELECT fm.user_id FROM family_members fm JOIN users u ON u.id = fm.user_id
+		WHERE fm.family_id = ? AND fm.role IN ('owner','parent') AND (u.active = TRUE OR fm.user_id IN (?)) ORDER BY fm.user_id`, familyID, keep)
+	if err != nil {
+		return nil, err
+	}
+	err = s.db.Select(&ids, s.db.Rebind(q), args...)
 	return ids, err
 }
 
@@ -254,9 +270,9 @@ const expenseFrom = ` FROM expenses e
 	LEFT JOIN persons p ON p.id = e.person_id
 	LEFT JOIN expense_categories c ON c.id = e.category_id`
 
-// listExpenses loads expenses with shares (no permission check).
-func (s *Service) listExpenses(familyID int64, f ExpenseFilter) ([]Expense, error) {
-	q := `SELECT ` + expenseColumns + expenseFrom + ` WHERE e.family_id = ?`
+// expenseWhere builds the WHERE clause of an expense filter.
+func expenseWhere(familyID int64, f ExpenseFilter) (string, []any) {
+	q := ` WHERE e.family_id = ?`
 	args := []any{familyID}
 	if f.From != nil {
 		q += ` AND e.spent_on >= ?`
@@ -278,10 +294,21 @@ func (s *Service) listExpenses(familyID int64, f ExpenseFilter) ([]Expense, erro
 		q += ` AND e.paid_by_user_id = ?`
 		args = append(args, f.PaidBy)
 	}
+	return q, args
+}
+
+// listExpenses loads expenses with shares (no permission check).
+func (s *Service) listExpenses(familyID int64, f ExpenseFilter) ([]Expense, error) {
+	where, args := expenseWhere(familyID, f)
+	q := `SELECT ` + expenseColumns + expenseFrom + where
 	q += ` ORDER BY e.spent_on DESC, e.id DESC`
 	if f.Limit > 0 {
 		q += ` LIMIT ?`
 		args = append(args, f.Limit)
+		if f.Offset > 0 {
+			q += ` OFFSET ?`
+			args = append(args, f.Offset)
+		}
 	}
 	out := []Expense{}
 	if err := s.db.Select(&out, q, args...); err != nil {
@@ -337,7 +364,46 @@ func (s *Service) Expenses(scope services.AccessScope, f ExpenseFilter) ([]Expen
 	if f.Limit <= 0 || f.Limit > 2000 {
 		f.Limit = 500
 	}
+	f.Offset = 0
 	return s.listExpenses(scope.FamilyID, f)
+}
+
+// Page sizes of ExpensePage.
+const (
+	defaultExpensePageSize = 100
+	maxExpensePageSize     = 500
+)
+
+// ExpensePage returns one page of expenses (newest first) together with the number of
+// all matching expenses and their sums per currency, computed over the whole filter.
+func (s *Service) ExpensePage(scope services.AccessScope, f ExpenseFilter) (*ExpenseList, error) {
+	if err := scope.Require(services.CapFinances); err != nil {
+		return nil, err
+	}
+	if f.Limit <= 0 {
+		f.Limit = defaultExpensePageSize
+	}
+	if f.Limit > maxExpensePageSize {
+		f.Limit = maxExpensePageSize
+	}
+	if f.Offset < 0 {
+		f.Offset = 0
+	}
+	items, err := s.listExpenses(scope.FamilyID, f)
+	if err != nil {
+		return nil, err
+	}
+	where, args := expenseWhere(scope.FamilyID, f)
+	out := &ExpenseList{Items: items, Totals: []CurrencyTotal{}, Offset: f.Offset, Limit: f.Limit}
+	if err := s.db.Select(&out.Totals, `SELECT e.currency, SUM(e.amount_cents) AS amount_cents, COUNT(*) AS count FROM expenses e`+where+`
+		GROUP BY e.currency ORDER BY COUNT(*) DESC, e.currency`, args...); err != nil {
+		return nil, err
+	}
+	for _, t := range out.Totals {
+		out.TotalCount += t.Count
+	}
+	out.HasMore = f.Offset+len(items) < out.TotalCount
+	return out, nil
 }
 
 func (s *Service) expense(familyID, id int64) (*Expense, error) {
@@ -371,7 +437,9 @@ type expenseValues struct {
 	notes    *string
 }
 
-func (s *Service) validateExpense(scope services.AccessScope, in ExpenseInput) (expenseValues, error) {
+// validateExpense checks an expense input. old is the stored expense on an update: its
+// payer and share members stay allowed even when their account was deactivated since.
+func (s *Service) validateExpense(scope services.AccessScope, in ExpenseInput, old *Expense) (expenseValues, error) {
 	var v expenseValues
 	v.title = strings.TrimSpace(in.Title)
 	if v.title == "" || len([]rune(v.title)) > 255 {
@@ -398,7 +466,18 @@ func (s *Service) validateExpense(scope services.AccessScope, in ExpenseInput) (
 	if v.notes, err = trimmedText(in.Notes, 5000, "notes"); err != nil {
 		return v, err
 	}
-	members, err := s.splitMembers(scope.FamilyID)
+	var keep []int64
+	if old != nil {
+		if old.PaidByUserID != nil {
+			keep = append(keep, *old.PaidByUserID)
+		}
+		for _, sh := range old.Shares {
+			if sh.UserID > 0 {
+				keep = append(keep, sh.UserID)
+			}
+		}
+	}
+	members, err := s.splitMembers(scope.FamilyID, keep...)
 	if err != nil {
 		return v, err
 	}
@@ -469,7 +548,7 @@ func (s *Service) CreateExpense(scope services.AccessScope, in ExpenseInput) (*E
 	if err := scope.Require(services.CapFinances); err != nil {
 		return nil, err
 	}
-	v, err := s.validateExpense(scope, in)
+	v, err := s.validateExpense(scope, in, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -521,7 +600,7 @@ func (s *Service) UpdateExpense(scope services.AccessScope, id int64, in Expense
 	if err != nil {
 		return nil, err
 	}
-	v, err := s.validateExpense(scope, in)
+	v, err := s.validateExpense(scope, in, old)
 	if err != nil {
 		return nil, err
 	}

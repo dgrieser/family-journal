@@ -176,6 +176,9 @@ export const OutcomeSheet = ({
     }
   };
 
+  // Once the attempt is logged, its fields are fixed; a retry only repeats the
+  // unfinished step (waitlist details or appointment).
+  const locked = savedAttemptId != null;
   const outcomeList = channel === 'phone' ? PHONE_OUTCOMES : writtenOutcomes;
   const phones = target.contact.phones.map((p) => p.number);
   const emails = target.contact.emails.map((e) => e.email);
@@ -206,7 +209,9 @@ export const OutcomeSheet = ({
     >
       <div className="space-y-5">
         {error && <Alert tone="error">{error}</Alert>}
+        {locked && <Alert tone="info">{t('attempt_saved_retry')}</Alert>}
 
+        <fieldset disabled={locked} className="contents">
         <div className="flex gap-1.5 overflow-x-auto -mx-1 px-1 pb-1">
           {CHANNELS.map((c) => (
             <button
@@ -251,9 +256,11 @@ export const OutcomeSheet = ({
             })}
           </div>
         </div>
+        </fieldset>
 
         {outcome && (
           <>
+            <fieldset disabled={locked} className="contents">
             <div>
               <div className="text-sm font-medium text-stone-700 mb-2">{t('new_status')}</div>
               <div className="grid grid-cols-2 gap-1.5">
@@ -273,6 +280,7 @@ export const OutcomeSheet = ({
                 ))}
               </div>
             </div>
+            </fieldset>
 
             {status === 'appointment' ? (
               <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-3 space-y-3">
@@ -289,6 +297,7 @@ export const OutcomeSheet = ({
               </div>
             ) : (
               !isFinal(status) && (
+                <fieldset disabled={locked} className="contents">
                 <Field label={t('next_action')} hint={t('next_action_hint')}>
                   <Input type="datetime-local" value={next} onChange={(e) => setNext(e.target.value)} />
                   <div className="flex flex-wrap gap-1.5 mt-2">
@@ -299,6 +308,7 @@ export const OutcomeSheet = ({
                     ))}
                   </div>
                 </Field>
+                </fieldset>
               )
             )}
 
@@ -313,6 +323,7 @@ export const OutcomeSheet = ({
               </div>
             )}
 
+            <fieldset disabled={locked} className="contents">
             <div className="grid grid-cols-2 gap-3">
               <Field label={t('spoken_with')} className="col-span-2 sm:col-span-1">
                 <Input value={spokenWith} onChange={(e) => setSpokenWith(e.target.value)} placeholder={t('spoken_with_placeholder')} />
@@ -339,6 +350,7 @@ export const OutcomeSheet = ({
                 <Input type="number" inputMode="numeric" min={0} value={duration} onChange={(e) => setDuration(e.target.value)} />
               </Field>
             )}
+            </fieldset>
           </>
         )}
       </div>

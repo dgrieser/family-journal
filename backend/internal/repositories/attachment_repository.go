@@ -3,8 +3,8 @@ package repositories
 import "familyjournal/backend/internal/models"
 
 func (r *Repository) CreateAttachment(att *models.Attachment) error {
-	res, err := r.DB.Exec(`INSERT INTO attachments (post_id, file_name, file_type, file_size, created_at)
-		VALUES (?, ?, ?, ?, NOW())`, att.PostID, att.FileName, att.FileType, att.FileSize)
+	res, err := r.DB.Exec(`INSERT INTO attachments (post_id, uploaded_by_user_id, file_name, file_type, file_size, created_at)
+		VALUES (?, ?, ?, ?, ?, NOW())`, att.PostID, att.UploadedByUserID, att.FileName, att.FileType, att.FileSize)
 	if err != nil {
 		return err
 	}
@@ -12,7 +12,7 @@ func (r *Repository) CreateAttachment(att *models.Attachment) error {
 	if err != nil {
 		return err
 	}
-	return r.DB.Get(att, `SELECT id, post_id, file_name, file_type, file_size, created_at FROM attachments WHERE id = ?`, id)
+	return r.DB.Get(att, `SELECT id, post_id, uploaded_by_user_id, file_name, file_type, file_size, created_at FROM attachments WHERE id = ?`, id)
 }
 
 func (r *Repository) DeleteAttachmentByID(id, familyID int64, ownerFilter *int64) error {

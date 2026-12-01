@@ -24,8 +24,11 @@ interface Props {
 }
 
 /** Add or edit an expense, with receipt upload and AI prefill. */
-export const ExpenseForm = ({ expense, categories, members, onClose, onSaved, onDelete }: Props) => {
+export const ExpenseForm = ({ expense, categories, members: activeMembers, onClose, onSaved, onDelete }: Props) => {
   const { t, i18n } = useTranslation('finances');
+  // An existing expense keeps its payer and shares even if those members were
+  // deactivated since; list them so the split still adds up when editing.
+  const members = withFormerMembers(activeMembers, expense, t('former_member'));
   const { t: tc } = useTranslation('common');
   const me = useAuthStore((s) => s.user?.id ?? null);
   const llmEnabled = useFeatures((s) => s.features?.llm_enabled ?? false);
@@ -217,4 +220,18 @@ export const ExpenseForm = ({ expense, categories, members, onClose, onSaved, on
       </form>
     </Modal>
   );
+};
+
+const withFormerMembers = (members: FamilyMember[], expense: Expense | null | undefined, label: string): FamilyMember[] => {
+  if (!expense) return members;
+  const known = new Set(members.map((m) => m.user_id));
+  const extra: FamilyMember[] = [];
+  const add = (userId: number | null, name: string | null) => {
+    if (userId == null || known.has(userId)) return;
+    known.add(userId);
+    extra.push({ id: -userId, family_id: 0, user_id: userId, role: 'parent', relationship: null, email: '', display_name: name ? `${name} (${label})` : label, created_at: '' });
+  };
+  add(expense.paid_by_user_id, expense.paid_by_name);
+  for (const s of expense.shares) add(s.user_id, null);
+  return extra.length ? [...members, ...extra] : members;
 };

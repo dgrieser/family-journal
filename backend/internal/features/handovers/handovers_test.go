@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"familyjournal/backend/internal/email"
 	"familyjournal/backend/internal/features/lists"
@@ -347,5 +348,43 @@ func TestDeleteKeepsEventWithoutCalendarRights(t *testing.T) {
 	_ = f.db.Get(&n, `SELECT COUNT(*) FROM events WHERE id = ?`, *h3.EventID)
 	if n != 1 {
 		t.Fatal("private event of another member was deleted")
+	}
+}
+
+// A full checklist produces a journal summary longer than posts.text; completing
+// still works and stores a shortened entry.
+func TestCompleteWithLargeChecklist(t *testing.T) {
+	f := newFixture(t)
+	items := make([]ItemInput, 300)
+	for i := range items {
+		items[i] = ItemInput{Text: fmt.Sprintf("%03d %s", i, strings.Repeat("ü", 400)), Direction: "take"}
+	}
+	h, err := f.s.Create(f.owner, Input{PersonID: &f.childID, ScheduledAt: "2026-12-04T17:30", Items: items})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := f.s.Complete(f.owner, h.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done.Status != "done" || done.PostID == nil {
+		t.Fatalf("complete: %+v", done)
+	}
+	var text string
+	if err := f.db.Get(&text, `SELECT text FROM posts WHERE id = ?`, *done.PostID); err != nil {
+		t.Fatal(err)
+	}
+	if len(text) > maxPostBytes || !utf8.ValidString(text) || !strings.HasSuffix(text, "…") {
+		t.Fatalf("summary: %d bytes, valid %v", len(text), utf8.ValidString(text))
+	}
+}
+
+func TestClipBytes(t *testing.T) {
+	if got := clipBytes("abc", 10); got != "abc" {
+		t.Fatal(got)
+	}
+	got := clipBytes(strings.Repeat("ü", 10), 8) // 2 bytes per rune; "…" takes 3
+	if got != "üü…" || !utf8.ValidString(got) {
+		t.Fatalf("%q", got)
 	}
 }

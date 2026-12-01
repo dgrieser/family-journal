@@ -328,14 +328,14 @@ func (s *Service) runPlan(ctx context.Context, id int64, today time.Time) error 
 		return nil
 	}
 	var members []int64
-	if err := tx.Select(&members, `SELECT user_id FROM family_members WHERE family_id = ? AND role IN ('owner','parent') ORDER BY user_id`, p.FamilyID); err != nil {
+	if err := tx.Select(&members, activeSplitMembersQuery, p.FamilyID); err != nil {
 		return err
 	}
 	var custom []Share
 	if err := tx.Select(&custom, `SELECT user_id, share_basis_points FROM expense_plan_shares WHERE plan_id = ? ORDER BY user_id`, id); err != nil {
 		return err
 	}
-	// The payer must still be an owner or parent; otherwise book without payer and split equally.
+	// The payer must still be an active owner or parent; otherwise book without payer and split equally.
 	var payer int64
 	paidBy := p.PaidByUserID
 	if paidBy != nil {

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"log"
+	"os"
 	"strings"
 	"time"
 
@@ -31,7 +32,6 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/csrf"
 	"github.com/gofiber/fiber/v2/middleware/encryptcookie"
 	"github.com/gofiber/fiber/v2/middleware/limiter"
-	"github.com/gofiber/fiber/v2/middleware/logger"
 	"github.com/gofiber/fiber/v2/middleware/recover"
 	"github.com/gofiber/fiber/v2/middleware/session"
 )
@@ -51,7 +51,7 @@ func New(cfg config.Config, service *services.Service, store *session.Store, dep
 		return c.SendStatus(fiber.StatusOK)
 	})
 	app.Use(recover.New())
-	app.Use(logger.New())
+	app.Use(requestLogger(os.Stdout))
 	if len(cfg.CORSOrigins) > 0 {
 		for _, origin := range cfg.CORSOrigins {
 			if origin == "*" {

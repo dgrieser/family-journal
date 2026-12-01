@@ -260,5 +260,6 @@
   "dup_reason_phone": "gleiche Nummer",
   "dup_reason_website": "gleiche Website",
   "dup_reason_name": "gleicher Name",
-  "dup_in_campaign": "schon in der Terminsuche"
+  "dup_in_campaign": "schon in der Terminsuche",
+  "attempt_saved_retry": "Der Kontaktversuch ist gespeichert. Beim erneuten Speichern wird nur der fehlende Schritt wiederholt."
 }

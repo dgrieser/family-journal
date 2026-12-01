@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jmoiron/sqlx"
 )
@@ -250,8 +251,13 @@ func sanitizeName(name string) string {
 	if name == "." || name == "/" || name == "" {
 		name = "file"
 	}
+	// At most 200 bytes, cut on a character boundary (strict MySQL rejects broken UTF-8).
 	if len(name) > 200 {
-		name = name[:200]
+		cut := 200
+		for cut > 0 && !utf8.RuneStart(name[cut]) {
+			cut--
+		}
+		name = name[:cut]
 	}
 	return name
 }

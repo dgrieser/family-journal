@@ -94,7 +94,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) fixture {
 	t.Helper()
-	conn := testdb.NewFor(t, "041_documents.sql")
+	conn := testdb.NewFor(t, "041_documents.sql", "062_attachment_uploader.sql")
 	repo := repositories.New(conn)
 	core := services.New(repo, repo, repo, repo, repo, repo, repo, email.New(email.Config{}))
 	user := func(addr string) *models.User {

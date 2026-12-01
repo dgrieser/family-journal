@@ -260,5 +260,6 @@
   "dup_reason_phone": "same number",
   "dup_reason_website": "same website",
   "dup_reason_name": "same name",
-  "dup_in_campaign": "already in the search"
+  "dup_in_campaign": "already in the search",
+  "attempt_saved_retry": "The contact attempt is saved. Saving again only retries the missing step."
 }

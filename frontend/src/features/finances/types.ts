@@ -34,6 +34,22 @@ export interface Expense {
   shares: Share[];
 }
 
+export interface CurrencyTotal {
+  currency: string;
+  amount_cents: number;
+  count: number;
+}
+
+/** One page of GET /expenses?paged=true; count and totals cover the whole filter. */
+export interface ExpenseList {
+  items: Expense[];
+  total_count: number;
+  totals: CurrencyTotal[];
+  offset: number;
+  limit: number;
+  has_more: boolean;
+}
+
 export interface Plan {
   id: number;
   title: string;

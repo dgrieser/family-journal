@@ -13,6 +13,8 @@
   "expense_count_one": "{{count}} expense",
   "expense_count_other": "{{count}} expenses",
   "sum": "Total",
+  "showing_x_of_y": "showing {{shown}} of {{total}}",
+  "load_more": "Load more",
   "amount": "Amount",
   "currency": "Currency",
   "title_placeholder": "e.g. winter jacket",
@@ -120,5 +122,6 @@
   "saldo": "Balance",
   "balance_more": "paid {{amount}} more than their own share",
   "balance_less": "paid {{amount}} less than their own share",
-  "balance_even": "even"
+  "balance_even": "even",
+  "former_member": "former member"
 }

@@ -13,6 +13,8 @@
   "expense_count_one": "{{count}} Ausgabe",
   "expense_count_other": "{{count}} Ausgaben",
   "sum": "Summe",
+  "showing_x_of_y": "{{shown}} von {{total}} angezeigt",
+  "load_more": "Weitere laden",
   "amount": "Betrag",
   "currency": "Währung",
   "title_placeholder": "z. B. Winterjacke",
@@ -120,5 +122,6 @@
   "saldo": "Saldo",
   "balance_more": "hat {{amount}} mehr bezahlt als den eigenen Anteil",
   "balance_less": "hat {{amount}} weniger bezahlt als den eigenen Anteil",
-  "balance_even": "ausgeglichen"
+  "balance_even": "ausgeglichen",
+  "former_member": "ehemaliges Mitglied"
 }

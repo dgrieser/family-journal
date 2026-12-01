@@ -317,11 +317,13 @@ func (h *PostsHandler) UploadAttachment(c *fiber.Ctx) error {
 		if err := c.SaveFile(file, path); err != nil {
 			return fiber.NewError(fiber.StatusInternalServerError, "save failed")
 		}
+		uploader := scope.UserID
 		attachment := models.Attachment{
-			PostID:   int64(postID),
-			FileName: fileName,
-			FileType: contentType,
-			FileSize: file.Size,
+			PostID:           int64(postID),
+			UploadedByUserID: &uploader,
+			FileName:         fileName,
+			FileType:         contentType,
+			FileSize:         file.Size,
 		}
 		if err := h.Service.CreateAttachment(&attachment); err != nil {
 			if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {

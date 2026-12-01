@@ -107,10 +107,21 @@ func (h *handler) expenses(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	out, err := h.s.Expenses(scope, ExpenseFilter{
+	f := ExpenseFilter{
 		From: from, To: to, CategoryID: int64(c.QueryInt("category_id")), PersonID: int64(c.QueryInt("person_id")),
 		PaidBy: int64(c.QueryInt("paid_by")), Limit: c.QueryInt("limit"),
-	})
+	}
+	// paged=true returns a page with offset, count and per-currency sums of the whole
+	// filter; without it the plain list of the newest expenses stays as before.
+	if c.QueryBool("paged") {
+		f.Offset = c.QueryInt("offset")
+		page, err := h.s.ExpensePage(scope, f)
+		if err != nil {
+			return httpx.Error(err, "failed to list expenses")
+		}
+		return c.JSON(page)
+	}
+	out, err := h.s.Expenses(scope, f)
 	if err != nil {
 		return httpx.Error(err, "failed to list expenses")
 	}

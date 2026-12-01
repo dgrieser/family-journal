@@ -34,9 +34,11 @@ const (
 )
 
 var (
-	errNotFound   = sql.ErrNoRows
-	errBlockedIP  = errors.New("address not allowed")
-	blockedPrefix = mustPrefixes(
+	errNotFound  = sql.ErrNoRows
+	errBlockedIP = errors.New("address not allowed")
+	// errOwnerNotMember: the subscriber left the family or was deactivated.
+	errOwnerNotMember = errors.New("calendar owner is no longer a member of this family")
+	blockedPrefix     = mustPrefixes(
 		"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15",
 		"198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "64:ff9b::/96", "64:ff9b:1::/48", "2001:db8::/32",
 	)
@@ -280,7 +282,12 @@ func (s *Service) DeleteExternal(scope services.AccessScope, id int64) error {
 // SyncAllExternal refreshes every external calendar (scheduler job).
 func (s *Service) SyncAllExternal(ctx context.Context, _ time.Time) error {
 	var ids []int64
-	if err := s.DB.SelectContext(ctx, &ids, `SELECT id FROM external_calendars ORDER BY id`); err != nil {
+	// Only calendars whose owner is still an active member of the family: a departed
+	// member's personal calendar must not keep feeding the old family.
+	if err := s.DB.SelectContext(ctx, &ids, `SELECT c.id FROM external_calendars c
+		JOIN family_members fm ON fm.family_id = c.family_id AND fm.user_id = c.user_id
+		JOIN users u ON u.id = c.user_id AND u.active = TRUE
+		ORDER BY c.id`); err != nil {
 		return err
 	}
 	failed := 0
@@ -320,6 +327,19 @@ func (s *Service) syncExternal(ctx context.Context, id int64) error {
 	if err := s.DB.GetContext(ctx, &cal, `SELECT c.id, c.family_id, c.user_id, c.url, c.color, c.visibility, c.etag, f.timezone
 		FROM external_calendars c JOIN families f ON f.id = c.family_id WHERE c.id = ?`, id); err != nil {
 		return err
+	}
+	// The owner must still be an active member of the family before every fetch;
+	// otherwise the subscription would keep importing a departed member's calendar.
+	var member bool
+	if err := s.DB.GetContext(ctx, &member, `SELECT EXISTS(SELECT 1 FROM family_members fm
+		JOIN users u ON u.id = fm.user_id AND u.active = TRUE
+		WHERE fm.family_id = ? AND fm.user_id = ?)`, cal.FamilyID, cal.UserID); err != nil {
+		return err
+	}
+	if !member {
+		_, _ = s.DB.ExecContext(ctx, `UPDATE external_calendars SET last_error = ?, last_sync_at = UTC_TIMESTAMP() WHERE id = ?`,
+			errOwnerNotMember.Error(), id)
+		return errOwnerNotMember
 	}
 	data, etag, notModified, err := s.download(ctx, cal.URL, cal.ETag)
 	if err == nil && !notModified {

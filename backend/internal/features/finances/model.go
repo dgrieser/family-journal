@@ -141,6 +141,24 @@ type ExpenseFilter struct {
 	PersonID   int64
 	PaidBy     int64
 	Limit      int
+	Offset     int
+}
+
+// CurrencyTotal is the sum and number of the matching expenses in one currency.
+type CurrencyTotal struct {
+	Currency    string `db:"currency" json:"currency"`
+	AmountCents int64  `db:"amount_cents" json:"amount_cents"`
+	Count       int    `db:"count" json:"count"`
+}
+
+// ExpenseList is one page of expenses with the count and sums of all matching expenses.
+type ExpenseList struct {
+	Items      []Expense       `json:"items"`
+	TotalCount int             `json:"total_count"`
+	Totals     []CurrencyTotal `json:"totals"`
+	Offset     int             `json:"offset"`
+	Limit      int             `json:"limit"`
+	HasMore    bool            `json:"has_more"`
 }
 
 // ReceiptSuggestion is what the AI reads from a receipt.
