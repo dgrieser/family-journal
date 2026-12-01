@@ -188,7 +188,8 @@ func rowFromFields(line int, columns, rec []string) ImportRow {
 		case "country":
 			c.Country = v
 		case "notes":
-			c.Notes = v
+			// Keep text that earlier columns (unreadable hours) added to the notes.
+			c.Notes = strings.TrimSpace(v + "\n" + c.Notes)
 		case "hours", "opening":
 			kind := "phone"
 			if columns[i] == "opening" {
@@ -328,6 +329,10 @@ func (s *Service) PreviewImport(scope services.AccessScope, req ImportRequest) (
 			dups = append(dups, m)
 		}
 		rows[i].Duplicates = dups
+		// Rows that will not be imported must not mark later rows as duplicates.
+		if len(rows[i].Errors) > 0 {
+			continue
+		}
 		k := &knownContact{ID: int64(rows[i].Line), Name: rows[i].Contact.Name, Phone: map[string]bool{}, Host: WebsiteHost(rows[i].Contact.Website), Norm: NormalizeName(rows[i].Contact.Name)}
 		for _, p := range rows[i].Contact.Phones {
 			if n := NormalizePhone(p.Number); n != "" {

@@ -109,8 +109,22 @@ type tree struct {
 }
 
 func (s *Service) loadTree(scope services.AccessScope) (*tree, error) {
+	return loadTreeWith(s.DB, scope)
+}
+
+// lockTree locks every folder of the family and then reads the tree inside tx, so
+// concurrent moves, deletions and inserts into these folders wait for tx.
+func lockTree(tx *sqlx.Tx, scope services.AccessScope) (*tree, error) {
+	var ids []int64
+	if err := tx.Select(&ids, `SELECT id FROM document_folders WHERE family_id = ? ORDER BY id FOR UPDATE`, scope.FamilyID); err != nil {
+		return nil, err
+	}
+	return loadTreeWith(tx, scope)
+}
+
+func loadTreeWith(q sqlx.Queryer, scope services.AccessScope) (*tree, error) {
 	var list []Folder
-	err := s.DB.Select(&list, `SELECT f.id, f.parent_id,
+	err := sqlx.Select(q, &list, `SELECT f.id, f.parent_id,
 			COALESCE(CASE WHEN f.system_key LIKE 'child:%' THEN p.name END, f.name) AS name,
 			f.person_id, f.parents_only, f.system_key,
 			(SELECT COUNT(*) FROM documents d WHERE d.folder_id = f.id AND d.family_id = f.family_id) AS document_count
@@ -286,7 +300,12 @@ func (s *Service) UpdateFolder(scope services.AccessScope, id int64, in FolderIn
 	if err != nil {
 		return nil, err
 	}
-	t, err := s.loadTree(scope)
+	tx, err := s.DB.Beginx()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	t, err := lockTree(tx, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -318,8 +337,11 @@ func (s *Service) UpdateFolder(scope services.AccessScope, id int64, in FolderIn
 	if (in.ParentsOnly || inherited || f.ParentsOnly) && !scope.Can(services.CapDocumentsParents) {
 		return nil, services.ErrPermission
 	}
-	if _, err := s.DB.Exec(`UPDATE document_folders SET name = ?, parent_id = ?, parents_only = ?, updated_at = UTC_TIMESTAMP() WHERE id = ? AND family_id = ?`,
+	if _, err := tx.Exec(`UPDATE document_folders SET name = ?, parent_id = ?, parents_only = ?, updated_at = UTC_TIMESTAMP() WHERE id = ? AND family_id = ?`,
 		name, in.ParentID, in.ParentsOnly, id, scope.FamilyID); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return s.folder(scope, id)
@@ -330,7 +352,14 @@ func (s *Service) DeleteFolder(scope services.AccessScope, id int64) error {
 	if err := scope.Require(services.CapDocumentsWrite); err != nil {
 		return err
 	}
-	t, err := s.loadTree(scope)
+	tx, err := s.DB.Beginx()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Documents and subfolders added concurrently wait for the folder lock (foreign
+	// key check) and are counted below, instead of being deleted by the cascade.
+	t, err := lockTree(tx, scope)
 	if err != nil {
 		return err
 	}
@@ -349,8 +378,10 @@ func (s *Service) DeleteFolder(scope services.AccessScope, id int64) error {
 			return httpx.Invalid("folder is not empty")
 		}
 	}
-	_, err = s.DB.Exec(`DELETE FROM document_folders WHERE id = ? AND family_id = ?`, id, scope.FamilyID)
-	return err
+	if _, err := tx.Exec(`DELETE FROM document_folders WHERE id = ? AND family_id = ?`, id, scope.FamilyID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 const docCols = `d.id, d.folder_id, d.title, d.category, DATE_FORMAT(d.document_date, '%Y-%m-%d') AS document_date, d.file_id, d.tags, d.notes,

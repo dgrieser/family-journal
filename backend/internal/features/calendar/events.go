@@ -557,6 +557,14 @@ func fixExceptions(tx *sqlx.Tx, old *Event, newStart time.Time, d *eventData, sh
 			continue
 		}
 		if shifted {
+			// Overrides that only kept the original slot (e.g. renamed occurrences)
+			// follow the series to its new time.
+			if exc.StartsAt != nil && exc.EndsAt != nil && exc.StartsAt.Equal(exc.OriginalStart) &&
+				exc.EndsAt.Equal(occurrenceEnd(old, exc.OriginalStart, loc)) {
+				if _, err := tx.Exec(`UPDATE event_exceptions SET starts_at = NULL, ends_at = NULL WHERE id = ?`, exc.ID); err != nil {
+					return err
+				}
+			}
 			moves = append(moves, move{id: exc.ID, orig: orig})
 		}
 	}

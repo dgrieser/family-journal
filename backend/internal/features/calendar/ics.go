@@ -82,6 +82,9 @@ func buildICS(name string, events []Event, excs map[int64][]Exception, loc *time
 				continue
 			}
 			ov := cal.AddEvent(eventUID(ev.ID))
+			if ev.Visibility == "private" {
+				ov.SetClass(ics.ClassificationPrivate)
+			}
 			ov.SetDtStampTime(ev.UpdatedAt)
 			ov.SetProperty(ics.ComponentPropertyRecurrenceId, timeValue(exc.OriginalStart, ev.AllDay, useTZ, z), paramsOf(ev.AllDay, useTZ, z)...)
 			title, desc, place := ev.Title, ev.Description, ev.Location
@@ -309,6 +312,30 @@ func parseICS(data []byte, loc *time.Location) ([]importedEvent, int, error) {
 			continue
 		}
 		exc := Exception{OriginalStart: o.original.UTC(), Cancelled: o.cancelled}
+		// A private occurrence of a visible series becomes its own private event, so
+		// the family does not read it through the series.
+		if !o.cancelled && o.data.Visibility == "private" && masters[i].Data.Visibility != "private" {
+			exc.Cancelled = true
+			masters[i].Exceptions = append(masters[i].Exceptions, exc)
+			if len(masters) >= maxImportEvents {
+				skipped++
+				continue
+			}
+			d := o.data
+			d.RRule, d.RRuleTZ = nil, nil
+			if d.Description == nil {
+				d.Description = masters[i].Data.Description
+			}
+			if d.Location == nil {
+				d.Location = masters[i].Data.Location
+			}
+			if d.Category == nil {
+				d.Category = masters[i].Data.Category
+			}
+			uid := o.uid + "\x00" + o.original.UTC().Format(icsUTC)
+			masters = append(masters, importedEvent{UID: uid, Data: d})
+			continue
+		}
 		if !o.cancelled {
 			title := o.data.Title
 			start, end := o.data.Start, o.data.End

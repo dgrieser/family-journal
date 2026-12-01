@@ -58,7 +58,9 @@ func filter(c *fiber.Ctx, scope services.AccessScope) (Filter, error) {
 	if f.Category != "" && !slices.Contains(Categories, f.Category) {
 		return f, fiber.NewError(fiber.StatusBadRequest, "invalid category")
 	}
-	f.IDs = httpx.QueryIDs(c, "ids")
+	if f.IDs, err = httpx.QueryIDList(c, "ids"); err != nil {
+		return f, err
+	}
 	return f, nil
 }
 

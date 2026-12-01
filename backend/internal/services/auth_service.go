@@ -29,6 +29,9 @@ func (s *Service) Register(userEmail, password, inviteToken string) (*models.Use
 		if err != nil {
 			return nil, err
 		}
+		if !inviteMatches(inv, userEmail) {
+			return nil, ErrInviteEmail
+		}
 		invite = inv
 	}
 

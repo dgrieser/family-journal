@@ -228,3 +228,52 @@ func TestEditAllFromMovedOccurrenceKeepsTiming(t *testing.T) {
 		t.Fatalf("series timing changed:\n got %v\nwant %v", got, want)
 	}
 }
+
+// A private occurrence of a family-visible series is imported as its own private event.
+func TestImportPrivateOverrideStaysPrivate(t *testing.T) {
+	const body = `BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Test//EN
+BEGIN:VEVENT
+UID:series@example.com
+DTSTAMP:20261101T000000Z
+DTSTART:20261207T090000Z
+DTEND:20261207T100000Z
+RRULE:FREQ=WEEKLY;COUNT=3
+SUMMARY:Training
+END:VEVENT
+BEGIN:VEVENT
+UID:series@example.com
+DTSTAMP:20261101T000000Z
+RECURRENCE-ID:20261214T090000Z
+DTSTART:20261214T090000Z
+DTEND:20261214T100000Z
+CLASS:PRIVATE
+SUMMARY:Arzttermin statt Training
+END:VEVENT
+END:VCALENDAR
+`
+	e := newEnv(t)
+	f := e.family("")
+	parent := e.member(f, models.MemberParent)
+	other := e.member(f, models.MemberParent)
+	if _, err := e.svc.Import(parent, []byte(strings.ReplaceAll(body, "\n", "\r\n"))); err != nil {
+		t.Fatal(err)
+	}
+	from, to := window(parent.Location(), 2026, 12, 1, 31)
+	titles := func(list []Occurrence) string {
+		var out []string
+		for _, o := range list {
+			out = append(out, o.Title)
+		}
+		return strings.Join(out, ",")
+	}
+	mine, _ := e.svc.List(parent, from, to, ListFilter{})
+	if got := titles(mine); got != "Training,Arzttermin statt Training,Training" {
+		t.Fatalf("importer sees %s", got)
+	}
+	theirs, _ := e.svc.List(other, from, to, ListFilter{})
+	if got := titles(theirs); got != "Training,Training" {
+		t.Fatalf("other member sees %s", got)
+	}
+}

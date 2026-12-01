@@ -268,7 +268,11 @@ func (r *Repository) AcceptInvite(inviteID, familyID, userID int64, role string,
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`UPDATE family_invites SET accepted_at = NOW(), accepted_by_user_id = ? WHERE id = ? AND accepted_at IS NULL AND expires_at > ?`,
+	// Only the account with the invited e-mail address may accept.
+	res, err := tx.Exec(`UPDATE family_invites i JOIN users u ON u.id = ?
+		SET i.accepted_at = NOW(), i.accepted_by_user_id = u.id
+		WHERE i.id = ? AND i.accepted_at IS NULL AND i.expires_at > ?
+		  AND BINARY LOWER(TRIM(i.email)) = BINARY LOWER(TRIM(u.email))`,
 		userID, inviteID, time.Now().UTC())
 	if err != nil {
 		return err

@@ -335,6 +335,9 @@ func (a *Appointment) resolve() {
 	}
 	if a.EventLoc != nil {
 		a.Location = *a.EventLoc
+	} else if a.EventStarts != nil {
+		// The event exists but its location was cleared.
+		a.Location = ""
 	}
 }
 

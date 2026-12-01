@@ -53,7 +53,15 @@ func TestFamilyInviteFlowAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	token := link[len("http://app/invite/"):]
-	grandma, err := svc.Register("grandma@example.com", "secret1", token)
+	// The token only works for the invited address, at registration and when accepting.
+	if _, err := svc.Register("mallory@example.com", "secret1", token); !errors.Is(err, services.ErrInviteEmail) {
+		t.Fatalf("register with other e-mail err = %v", err)
+	}
+	mallory := activeUser(t, svc, repo, "mallory@example.com")
+	if err := svc.AcceptInvite(mallory.ID, token); !errors.Is(err, services.ErrInviteEmail) {
+		t.Fatalf("accept with other e-mail err = %v", err)
+	}
+	grandma, err := svc.Register("Grandma@Example.com", "secret1", token)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -38,6 +38,16 @@ func clip(s string, n int) string {
 
 // validateContact cleans the input and returns a client-visible error if it is invalid.
 func validateContact(in *ContactInput) error {
+	// Empty lists instead of null, also when validation stops early (import previews).
+	if in.Phones == nil {
+		in.Phones = []Phone{}
+	}
+	if in.Emails == nil {
+		in.Emails = []Email{}
+	}
+	if in.Hours == nil {
+		in.Hours = []Hours{}
+	}
 	in.Name = clip(in.Name, 200)
 	if in.Name == "" {
 		return httpx.Invalid("name is required")

@@ -69,6 +69,29 @@ func QueryIDs(c *fiber.Ctx, name string) []int64 {
 	return out
 }
 
+// QueryIDList parses a comma-separated ID list that restricts what a request touches.
+// Unlike QueryIDs, an invalid, empty or repeated parameter is an error, so a broken
+// filter never widens to "everything".
+func QueryIDList(c *fiber.Ctx, name string) ([]int64, error) {
+	values := c.Request().URI().QueryArgs().PeekMulti(name)
+	if len(values) == 0 {
+		return nil, nil
+	}
+	invalid := fiber.NewError(fiber.StatusBadRequest, "invalid "+name)
+	if len(values) != 1 {
+		return nil, invalid
+	}
+	var out []int64
+	for _, part := range strings.Split(string(values[0]), ",") {
+		v, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+		if err != nil || v <= 0 {
+			return nil, invalid
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
 // Body parses the JSON body into v.
 func Body(c *fiber.Ctx, v any) error {
 	if err := c.BodyParser(v); err != nil {

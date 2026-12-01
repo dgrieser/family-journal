@@ -17,6 +17,7 @@ import (
 
 var (
 	ErrInviteInvalid  = errors.New("invitation is invalid or expired")
+	ErrInviteEmail    = errors.New("this invitation is for another e-mail address")
 	ErrLastOwner      = models.ErrLastOwner
 	ErrAlreadyMember  = errors.New("you already belong to a family with content or other members")
 	ErrInvalidTZ      = errors.New("invalid timezone")
@@ -99,7 +100,8 @@ func (s *Service) UpdateFamily(scope AccessScope, upd FamilyUpdate) (*models.Fam
 		f.Name = strings.TrimSpace(*upd.Name)
 	}
 	if upd.Timezone != nil {
-		if _, err := time.LoadLocation(*upd.Timezone); err != nil || *upd.Timezone == "" {
+		// "Local" is the server zone and unknown to browsers.
+		if _, err := time.LoadLocation(*upd.Timezone); err != nil || *upd.Timezone == "" || *upd.Timezone == "Local" {
 			return nil, ErrInvalidTZ
 		}
 		f.Timezone = *upd.Timezone
@@ -264,6 +266,13 @@ func (s *Service) AcceptInvite(userID int64, token string) error {
 	if err != nil {
 		return err
 	}
+	user, err := s.Users.GetUserByID(userID)
+	if err != nil {
+		return err
+	}
+	if !inviteMatches(inv, user.Email) {
+		return ErrInviteEmail
+	}
 	if err := s.Families.AcceptInvite(inv.ID, inv.FamilyID, userID, inv.Role, inv.Relationship); err != nil {
 		if errors.Is(err, models.ErrDuplicate) {
 			return ErrAlreadyMember
@@ -274,4 +283,9 @@ func (s *Service) AcceptInvite(userID int64, token string) error {
 		return err
 	}
 	return nil
+}
+
+// inviteMatches reports whether the invitation was sent to this e-mail address.
+func inviteMatches(inv *models.FamilyInvite, email string) bool {
+	return strings.EqualFold(strings.TrimSpace(inv.Email), strings.TrimSpace(email))
 }

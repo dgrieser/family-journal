@@ -36,6 +36,14 @@ var personalQueries = []struct{ name, query string }{
 	{"discussion_messages", `SELECT * FROM discussion_messages WHERE user_id = ? ORDER BY created_at`},
 	{"events_created", `SELECT * FROM events WHERE created_by_user_id = ? ORDER BY starts_at`},
 	{"files", `SELECT id, owner_type, owner_id, original_name, file_type, file_size, created_at FROM files WHERE created_by_user_id = ?`},
+	{"lists", `SELECT * FROM lists WHERE created_by_user_id = ? ORDER BY id`},
+	{"list_items", `SELECT * FROM list_items WHERE created_by_user_id = ? ORDER BY id`},
+	{"list_templates", `SELECT * FROM list_templates WHERE created_by_user_id = ? ORDER BY id`},
+	{"contacts", `SELECT * FROM contacts WHERE created_by_user_id = ? ORDER BY id`},
+	{"campaigns", `SELECT * FROM campaigns WHERE created_by_user_id = ? ORDER BY id`},
+	{"campaign_appointments", `SELECT * FROM campaign_appointments WHERE created_by_user_id = ? ORDER BY id`},
+	{"document_folders", `SELECT * FROM document_folders WHERE created_by_user_id = ? ORDER BY id`},
+	{"documents", `SELECT * FROM documents WHERE created_by_user_id = ? ORDER BY id`},
 }
 
 func (h *handler) gdprExport(c *fiber.Ctx) error {

@@ -4,8 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Download, Pencil, Plus, School, Trash2 } from 'lucide-react';
 import { Alert, Badge, Button, Card, EmptyState, PageHeader, Select, Spinner, Tabs } from '../../ui';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
-import api from '../../api';
-import type { PaginatedResponse, Person } from '../../types';
+import { fetchAllPersons } from '../../persons';
 import { useAsync } from '../../lib/useAsync';
 import { todayISO } from '../../lib/format';
 import { useCan } from '../../store';
@@ -25,7 +24,7 @@ export const TimetablePage = () => {
   const { t: tc } = useTranslation('common');
   const canWrite = useCan()('timetable.write');
   // Loaded here (not via useChildren) to tell "loading" from "no children".
-  const kids = useAsync(() => api.get<PaginatedResponse<Person>>('/persons', { params: { children: true, pageSize: 100 } }).then((r) => r.data.items), []);
+  const kids = useAsync(() => fetchAllPersons({ children: true }), []);
   const children = useMemo(() => kids.data ?? [], [kids.data]);
   const [params, setParams] = useSearchParams();
   const childId = Number(params.get('child')) || children[0]?.id || 0;

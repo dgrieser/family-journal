@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import axios from 'axios';
@@ -15,6 +15,15 @@ export const Register = () => {
   const [params] = useSearchParams();
   const inviteToken = params.get('invite') || '';
   const refresh = useAuthStore((s) => s.refresh);
+
+  // An invitation is bound to its e-mail address: prefill it.
+  useEffect(() => {
+    if (!inviteToken) return;
+    void api
+      .get<{ email: string }>(`/invites/${encodeURIComponent(inviteToken)}`)
+      .then((r) => setEmail((current) => current || r.data.email))
+      .catch(() => undefined);
+  }, [inviteToken]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();

@@ -425,8 +425,27 @@ func (s *Service) AddMessage(scope services.AccessScope, id int64, text string) 
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := ensureParticipant(tx, id, scope.UserID); err != nil {
+	// Re-check status and participation under lock: a concurrent close or removal wins.
+	var status string
+	if err := tx.Get(&status, `SELECT status FROM discussions WHERE id = ? AND family_id = ? FOR UPDATE`, id, scope.FamilyID); err != nil {
 		return nil, err
+	}
+	if status != StatusOpen {
+		return nil, httpx.Invalid("the discussion is closed; reopen it to write")
+	}
+	if scope.Can(services.CapDiscussionsAll) {
+		if err := ensureParticipant(tx, id, scope.UserID); err != nil {
+			return nil, err
+		}
+	} else {
+		var participant int64
+		err := tx.Get(&participant, `SELECT user_id FROM discussion_participants WHERE discussion_id = ? AND user_id = ? FOR UPDATE`, id, scope.UserID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, services.ErrPermission
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	msgID, err := insertMessage(tx, id, scope.UserID, KindMessage, text)
 	if err != nil {

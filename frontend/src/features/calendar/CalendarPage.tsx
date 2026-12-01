@@ -12,7 +12,8 @@ import enLocale from '@fullcalendar/core/locales/en-gb';
 import { CalendarDays, ChevronLeft, ChevronRight, Plus, Settings2 } from 'lucide-react';
 import api from '../../api';
 import { useCan, useFeatures } from '../../store';
-import type { FamilyMember, PaginatedResponse, Person } from '../../types';
+import type { FamilyMember, Person } from '../../types';
+import { fetchAllPersons } from '../../persons';
 import { Alert, Button, IconButton, PageHeader, Select } from '../../ui';
 import { cn } from '../../lib/cn';
 import { extractError } from '../../utils/apiError';
@@ -113,9 +114,8 @@ export const CalendarPage = () => {
   const reload = useCallback(() => setVersion((v) => v + 1), []);
 
   useEffect(() => {
-    void api
-      .get<PaginatedResponse<Person>>('/persons', { params: { pageSize: 100 } })
-      .then((r) => setPersons(r.data.items))
+    void fetchAllPersons()
+      .then(setPersons)
       .catch(() => setPersons([]));
     void api
       .get<{ members: FamilyMember[] }>('/family')

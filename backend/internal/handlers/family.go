@@ -19,7 +19,7 @@ func familyError(err error, context string) error {
 	switch {
 	case errors.Is(err, services.ErrLastOwner), errors.Is(err, services.ErrInvalidTZ),
 		errors.Is(err, services.ErrInvalidCurency), errors.Is(err, services.ErrInvalidEmail),
-		errors.Is(err, services.ErrInviteInvalid), errors.Is(err, services.ErrAlreadyMember):
+		errors.Is(err, services.ErrInviteInvalid), errors.Is(err, services.ErrInviteEmail), errors.Is(err, services.ErrAlreadyMember):
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
 	return httpx.Error(err, context)

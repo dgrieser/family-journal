@@ -1,8 +1,8 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
-import api from '../api';
 import { useAuthStore } from '../store';
-import type { PaginatedResponse, Person } from '../types';
+import { fetchAllPersons } from '../persons';
+import type { Person } from '../types';
 
 interface ChildrenState {
   children: Person[];
@@ -16,8 +16,7 @@ const useChildrenStore = create<ChildrenState>((set, get) => ({
   familyId: null,
   load: async (familyId, force = false) => {
     if (get().familyId === familyId && !force) return;
-    const res = await api.get<PaginatedResponse<Person>>('/persons', { params: { children: true, pageSize: 100 } });
-    set({ children: res.data.items, familyId });
+    set({ children: await fetchAllPersons({ children: true }), familyId });
   },
 }));
 
