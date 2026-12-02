@@ -557,19 +557,29 @@ func (s *Service) UpdateEntry(scope services.AccessScope, id int64, in EntryUpda
 	return s.entry(scope.FamilyID, id)
 }
 
-// DeleteEntry removes an entry with its attempts. Calendar events stay.
+// DeleteEntry removes an entry with its attempts. Calendar events stay. Members who
+// may not change others' attempts can only delete entries without such attempts.
 func (s *Service) DeleteEntry(scope services.AccessScope, id int64) error {
 	if err := scope.Require(services.CapCampaignsWrite); err != nil {
 		return err
 	}
-	res, err := s.DB.Exec(`DELETE FROM campaign_entries WHERE id = ? AND family_id = ?`, id, scope.FamilyID)
-	if err != nil {
+	return s.inTx(func(tx *sqlx.Tx) error {
+		var entryID int64
+		if err := tx.Get(&entryID, `SELECT id FROM campaign_entries WHERE id = ? AND family_id = ? FOR UPDATE`, id, scope.FamilyID); err != nil {
+			return err
+		}
+		if !scope.CanEditOthers() {
+			var protected bool
+			if err := tx.Get(&protected, `SELECT EXISTS(SELECT 1 FROM contact_attempts WHERE entry_id = ? AND NOT (created_by_user_id <=> ?))`, entryID, scope.UserID); err != nil {
+				return err
+			}
+			if protected {
+				return services.ErrPermission
+			}
+		}
+		_, err := tx.Exec(`DELETE FROM campaign_entries WHERE id = ? AND family_id = ?`, entryID, scope.FamilyID)
 		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return sql.ErrNoRows
-	}
-	return nil
+	})
 }
 
 func utcPtr(t *time.Time) *time.Time {

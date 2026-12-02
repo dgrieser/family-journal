@@ -568,12 +568,12 @@ func fixExceptions(tx *sqlx.Tx, old *Event, newStart time.Time, d *eventData, sh
 			}
 			continue
 		}
+		// Overrides that only kept the original slot (e.g. renamed occurrences) follow
+		// the series to its new time and duration.
+		if err := releaseOriginalSlot(tx, old, exc, loc); err != nil {
+			return err
+		}
 		if shifted {
-			// Overrides that only kept the original slot (e.g. renamed occurrences)
-			// follow the series to its new time.
-			if err := releaseOriginalSlot(tx, old, exc, loc); err != nil {
-				return err
-			}
 			moves = append(moves, move{id: exc.ID, orig: orig})
 		}
 	}

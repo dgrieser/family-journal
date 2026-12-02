@@ -14,9 +14,9 @@ type TileId = 'events' | 'campaigns' | 'timetable' | 'todos' | 'handover' | 'dis
 const ALL_TILES: TileId[] = ['campaigns', 'events', 'timetable', 'todos', 'handover', 'discussions', 'journal'];
 
 const HIDDEN_KEY = 'fj_dashboard_hidden';
-const readHidden = (): TileId[] => {
+const readHidden = (key: string): TileId[] => {
   try {
-    return JSON.parse(localStorage.getItem(HIDDEN_KEY) || '[]') as TileId[];
+    return JSON.parse(localStorage.getItem(key) || '[]') as TileId[];
   } catch {
     return [];
   }
@@ -98,11 +98,18 @@ const asArray = <T,>(v: unknown, key?: string): T[] => {
   return [];
 };
 
+/** Hidden tiles are stored per user; the dashboard remounts for another user or family. */
 export const Dashboard = () => {
+  const userId = useAuthStore((s) => s.user?.id);
+  const familyId = useAuthStore((s) => s.user?.family?.id);
+  return userId == null ? null : <UserDashboard key={`${userId}_${familyId ?? ''}`} storageKey={`${HIDDEN_KEY}_${userId}`} />;
+};
+
+const UserDashboard = ({ storageKey }: { storageKey: string }) => {
   const { t } = useTranslation('dashboard');
   const user = useAuthStore((s) => s.user);
   const can = useCan();
-  const [hidden, setHidden] = useState<TileId[]>(readHidden);
+  const [hidden, setHidden] = useState<TileId[]>(() => readHidden(storageKey));
   const [customize, setCustomize] = useState(false);
 
   // Date-only bounds are read in the family timezone by the API.
@@ -131,7 +138,7 @@ export const Dashboard = () => {
     const next = show ? hidden.filter((h) => h !== id) : [...hidden, id];
     setHidden(next);
     try {
-      localStorage.setItem(HIDDEN_KEY, JSON.stringify(next));
+      localStorage.setItem(storageKey, JSON.stringify(next));
     } catch {
       /* ignore */
     }

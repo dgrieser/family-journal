@@ -492,3 +492,41 @@ func TestFollowupNotificationsAndCrossQueue(t *testing.T) {
 		t.Fatalf("notifications after new due date = %d", count)
 	}
 }
+
+// A caregiver may delete an entry with only their own attempts, but not one that holds
+// attempts of others.
+func TestDeleteEntryProtectsOthersAttempts(t *testing.T) {
+	f := newFixture(t)
+	s := f.s
+	camp, err := s.CreateCampaign(f.owner, CampaignInput{Title: "Logopädie"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entryIDs []int64
+	for _, name := range []string{"Praxis A", "Praxis B"} {
+		c, err := s.CreateContact(f.owner, practice(name, "", ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries, err := s.AddEntries(f.owner, camp.ID, AddEntriesInput{ContactID: c.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		entryIDs = append(entryIDs, entries[0].ID)
+	}
+	if _, _, err := s.LogAttempt(f.owner, entryIDs[0], AttemptInput{Channel: "email", Outcome: "sent"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.LogAttempt(f.caregiver, entryIDs[1], AttemptInput{Channel: "email", Outcome: "sent"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteEntry(f.caregiver, entryIDs[0]); !errors.Is(err, services.ErrPermission) {
+		t.Fatalf("caregiver deleted others' attempts: %v", err)
+	}
+	if err := s.DeleteEntry(f.caregiver, entryIDs[1]); err != nil {
+		t.Fatalf("caregiver could not delete own entry: %v", err)
+	}
+	if err := s.DeleteEntry(f.owner, entryIDs[0]); err != nil {
+		t.Fatalf("owner delete: %v", err)
+	}
+}

@@ -138,7 +138,20 @@ var personalQueries = []personalQuery{
 	{"list_templates", `SELECT * FROM list_templates WHERE created_by_user_id = ? ORDER BY id`, true},
 	{"list_template_items", `SELECT i.* FROM list_template_items i JOIN list_templates t ON t.id = i.template_id
 		WHERE t.created_by_user_id = ? ORDER BY i.template_id, i.sort_order, i.id`, true},
-	{"handovers", `SELECT * FROM handovers WHERE created_by_user_id = ? OR from_user_id = ? OR to_user_id = ? OR done_by_user_id = ? ORDER BY scheduled_at`, true},
+	// Handover details (health, medication) only while the user is a family member;
+	// former members get their own part in each handover without content.
+	{"handovers", `SELECT h.* FROM handovers h
+		JOIN family_members fm ON fm.family_id = h.family_id AND fm.user_id = ?
+		WHERE fm.user_id IN (h.created_by_user_id, h.from_user_id, h.to_user_id, h.done_by_user_id)
+		ORDER BY h.scheduled_at`, true},
+	{"handover_activity", `SELECT h.id,
+		CASE WHEN h.created_by_user_id = ? THEN h.created_at END AS created_at,
+		CASE WHEN h.from_user_id = ? THEN TRUE ELSE FALSE END AS handing_over,
+		CASE WHEN h.to_user_id = ? THEN TRUE ELSE FALSE END AS receiving,
+		CASE WHEN h.done_by_user_id = ? THEN h.done_at END AS done_at
+		FROM handovers h WHERE ? IN (h.created_by_user_id, h.from_user_id, h.to_user_id, h.done_by_user_id)
+		AND NOT EXISTS (SELECT 1 FROM family_members fm WHERE fm.family_id = h.family_id AND fm.user_id = ?)
+		ORDER BY h.id`, true},
 	{"handover_settings", `SELECT * FROM handover_settings WHERE user_id = ?`, true},
 	{"expense_category_shares", `SELECT * FROM expense_category_shares WHERE user_id = ? ORDER BY id`, true},
 	{"expense_plans", `SELECT * FROM expense_plans WHERE created_by_user_id = ? OR paid_by_user_id = ? ORDER BY id`, true},

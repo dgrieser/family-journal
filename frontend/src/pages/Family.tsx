@@ -21,7 +21,14 @@ const SUBDIVISIONS: Record<string, string[]> = {
 
 const roleTone = (r: MemberRole) => (r === 'owner' ? 'violet' : r === 'parent' ? 'blue' : r === 'caregiver' ? 'green' : 'stone');
 
+/** Remounts the settings when the family changes, so drafts and invite links of the
+ * previous family are dropped. */
 export const FamilyPage = () => {
+  const familyId = useAuthStore((s) => s.user?.family?.id);
+  return <FamilySettings key={familyId} />;
+};
+
+const FamilySettings = () => {
   const { t } = useTranslation('family');
   const { t: tc } = useTranslation('common');
   const can = useCan();

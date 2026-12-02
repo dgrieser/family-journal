@@ -341,3 +341,36 @@ func TestImportSkipsUnknownZone(t *testing.T) {
 		t.Fatalf("Windows zone start hour (UTC) = %d, want 7", h)
 	}
 }
+
+// Lengthening a whole series also lengthens a renamed occurrence (same slot).
+func TestLongerSeriesLengthensRenamedOccurrence(t *testing.T) {
+	e := newEnv(t)
+	parent := e.member(e.family(""), models.MemberParent)
+	loc := parent.Location()
+	ev := mustCreate(t, e.svc, parent, EventInput{Title: "Kurs", Start: "2026-11-02T10:00", End: "2026-11-02T11:00", RRule: "FREQ=WEEKLY;COUNT=3"})
+	from, to := window(loc, 2026, 11, 1, 30)
+	list, err := e.svc.List(parent, from, to, ListFilter{})
+	if err != nil || len(list) != 3 {
+		t.Fatalf("list: %d %v", len(list), err)
+	}
+	if _, err := e.svc.Update(parent, ev.ID, EventInput{Title: "Kurs (Prüfung)", Start: "2026-11-09T10:00", End: "2026-11-09T11:00",
+		Scope: ScopeThis, OccurrenceStart: list[1].OccurrenceStart.Format(time.RFC3339)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Update(parent, ev.ID, EventInput{Title: "Kurs", Start: "2026-11-02T10:00", End: "2026-11-02T12:00",
+		RRule: "FREQ=WEEKLY;COUNT=3", Scope: ScopeAll}); err != nil {
+		t.Fatal(err)
+	}
+	list, err = e.svc.List(parent, from, to, ListFilter{})
+	if err != nil || len(list) != 3 {
+		t.Fatalf("after update: %d %v", len(list), err)
+	}
+	for i, o := range list {
+		if d := o.End.Sub(o.Start); d != 2*time.Hour {
+			t.Errorf("occurrence %d (%q) lasts %v, want 2h", i, o.Title, d)
+		}
+	}
+	if list[1].Title != "Kurs (Prüfung)" {
+		t.Fatalf("rename lost: %q", list[1].Title)
+	}
+}

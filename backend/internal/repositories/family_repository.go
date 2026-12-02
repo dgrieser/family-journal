@@ -118,6 +118,13 @@ func (r *Repository) UpdateFamily(f *models.Family) error {
 		JOIN events e ON e.id = x.event_id WHERE e.family_id = ? AND e.all_day = TRUE FOR UPDATE`, f.ID); err != nil {
 		return err
 	}
+	// Two phases: unique temporary keys first, so rebasing adjacent exceptions never
+	// collides with the unique (event_id, original_start) key.
+	for _, x := range excs {
+		if _, err := tx.Exec(`UPDATE event_exceptions SET original_start = DATE_ADD('1000-01-01', INTERVAL id SECOND) WHERE id = ?`, x.ID); err != nil {
+			return err
+		}
+	}
 	for _, x := range excs {
 		var starts, ends *time.Time
 		if x.Starts != nil {

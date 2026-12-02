@@ -49,11 +49,16 @@ export const formatRelative = (v: string | Date) => {
   return formatDate(v);
 };
 
-/** Today's date (YYYY-MM-DD) in the family timezone. */
-export const todayISO = () => new Intl.DateTimeFormat('en-CA', { timeZone: familyTimeZone() }).format(new Date());
+/** YYYY-MM-DD of a date in the family timezone. Built from parts: the en-CA pattern
+ * is not the same in every browser (some give 2026/12/01). */
+export const isoDate = (v: string | Date) => {
+  const parts = new Intl.DateTimeFormat('en', { timeZone: familyTimeZone(), year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(toDate(v));
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${values.year.padStart(4, '0')}-${values.month}-${values.day}`;
+};
 
-/** YYYY-MM-DD of a date in the family timezone. */
-export const isoDate = (v: string | Date) => new Intl.DateTimeFormat('en-CA', { timeZone: familyTimeZone() }).format(toDate(v));
+/** Today's date (YYYY-MM-DD) in the family timezone. */
+export const todayISO = () => isoDate(new Date());
 
 /** Human file size. */
 export const formatBytes = (n: number) => {

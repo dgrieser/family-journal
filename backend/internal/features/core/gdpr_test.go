@@ -557,3 +557,34 @@ func TestGDPRExportChildRecordsFollowAccess(t *testing.T) {
 		t.Fatal("restricted child record content exported")
 	}
 }
+
+// After leaving the family, a member's export lists their handovers without content.
+func TestGDPRExportHandoversOfFormerMember(t *testing.T) {
+	f := newGDPRFixture(t)
+	p := f.parent.UserID
+	res := f.exec(t, `INSERT INTO handovers (family_id, person_id, scheduled_at, from_user_id, health, created_by_user_id, created_at, updated_at)
+		VALUES (?, ?, UTC_TIMESTAMP(), ?, 'Fieber', ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())`, f.familyID, f.personID, p, f.owner.UserID)
+	handover, _ := res.LastInsertId()
+
+	status, a, body := f.export(t, f.parent)
+	if status != fiber.StatusOK {
+		t.Fatalf("export status %d: %s", status, body)
+	}
+	if got := ids(a.rows(t, "handovers")); !got[handover] || len(a.rows(t, "handover_activity")) != 0 {
+		t.Fatalf("member: handovers %v, activity %v", got, a.rows(t, "handover_activity"))
+	}
+
+	f.exec(t, `DELETE FROM family_members WHERE user_id = ?`, p)
+	resetExportLimits(t)
+	status, a, body = f.export(t, f.parent)
+	if status != fiber.StatusOK {
+		t.Fatalf("export status %d: %s", status, body)
+	}
+	if len(a.rows(t, "handovers")) != 0 || bytes.Contains(a.files["data.json"], []byte("Fieber")) {
+		t.Fatalf("former member got handover content: %v", a.rows(t, "handovers"))
+	}
+	act := a.rows(t, "handover_activity")
+	if len(act) != 1 || act[0]["handing_over"] != float64(1) && act[0]["handing_over"] != true {
+		t.Fatalf("activity = %v", act)
+	}
+}

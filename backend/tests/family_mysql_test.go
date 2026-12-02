@@ -243,3 +243,41 @@ func TestTimezoneChangeKeepsAllDayDates(t *testing.T) {
 		t.Fatalf("all-day start in new zone = %s, want 2026-12-01 00:00", got)
 	}
 }
+
+// Rebasing exceptions on adjacent days must not collide with the unique key: from
+// Pacific/Honolulu (-10) to Pacific/Kiritimati (+14) each new value equals the old
+// value of the previous day.
+func TestTimezoneChangeRebasesAdjacentExceptions(t *testing.T) {
+	svc, repo := newMySQLService(t)
+	owner := activeUser(t, svc, repo, "tz2@example.com")
+	scope, _ := svc.ResolveScope(owner)
+	from := "Pacific/Honolulu"
+	if _, err := svc.UpdateFamily(scope, services.FamilyUpdate{Timezone: &from}); err != nil {
+		t.Fatal(err)
+	}
+	scope, _ = svc.ResolveScope(owner)
+	// Daily all-day series from 2026-12-01 (Honolulu midnight = 10:00 UTC).
+	res, err := repo.DB.Exec(`INSERT INTO events (family_id, title, starts_at, ends_at, all_day, rrule, created_at, updated_at)
+		VALUES (?, 'Serie', '2026-12-01 10:00:00', '2026-12-02 10:00:00', TRUE, 'FREQ=DAILY;COUNT=5', UTC_TIMESTAMP(), UTC_TIMESTAMP())`, scope.FamilyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventID, _ := res.LastInsertId()
+	for _, day := range []string{"2026-12-02 10:00:00", "2026-12-03 10:00:00"} {
+		if _, err := repo.DB.Exec(`INSERT INTO event_exceptions (event_id, original_start, cancelled) VALUES (?, ?, TRUE)`, eventID, day); err != nil {
+			t.Fatal(err)
+		}
+	}
+	to := "Pacific/Kiritimati"
+	if _, err := svc.UpdateFamily(scope, services.FamilyUpdate{Timezone: &to}); err != nil {
+		t.Fatalf("timezone change: %v", err)
+	}
+	var origs []time.Time
+	if err := repo.DB.Select(&origs, `SELECT original_start FROM event_exceptions WHERE event_id = ? ORDER BY original_start`, eventID); err != nil {
+		t.Fatal(err)
+	}
+	kiri, _ := time.LoadLocation(to)
+	if len(origs) != 2 || origs[0].In(kiri).Format("2006-01-02 15:04") != "2026-12-02 00:00" || origs[1].In(kiri).Format("2006-01-02 15:04") != "2026-12-03 00:00" {
+		t.Fatalf("rebased exceptions = %v", origs)
+	}
+}

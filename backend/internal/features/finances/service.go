@@ -627,7 +627,8 @@ func (s *Service) UpdateExpense(scope services.AccessScope, id int64, in Expense
 	}
 	defer func() { _ = tx.Rollback() }()
 	var storedMode string
-	if err := tx.Get(&storedMode, `SELECT split_mode FROM expenses WHERE id = ? AND family_id = ? FOR UPDATE`, id, scope.FamilyID); err != nil {
+	// The receipt is read again under lock: a concurrent edit may have replaced it.
+	if err := tx.QueryRowx(`SELECT split_mode, receipt_file_id FROM expenses WHERE id = ? AND family_id = ? FOR UPDATE`, id, scope.FamilyID).Scan(&storedMode, &old.ReceiptFileID); err != nil {
 		return nil, err
 	}
 	if _, err := tx.Exec(`UPDATE expenses SET person_id = ?, category_id = ?, title = ?, amount_cents = ?, currency = ?, spent_on = ?,
@@ -648,10 +649,16 @@ func (s *Service) UpdateExpense(scope services.AccessScope, id int64, in Expense
 			return nil, err
 		}
 	}
+	replaced := old.ReceiptFileID != nil && (in.ReceiptFileID == nil || *in.ReceiptFileID != *old.ReceiptFileID)
+	if replaced {
+		if err := retireReceipt(tx, scope.FamilyID, *old.ReceiptFileID); err != nil {
+			return nil, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	if old.ReceiptFileID != nil && (in.ReceiptFileID == nil || *in.ReceiptFileID != *old.ReceiptFileID) {
+	if replaced {
 		if err := s.d.Files.Delete(*old.ReceiptFileID, scope.FamilyID); err != nil {
 			log.Printf("expense %d: delete old receipt: %v", id, err)
 		}
@@ -659,20 +666,40 @@ func (s *Service) UpdateExpense(scope services.AccessScope, id int64, in Expense
 	return s.expense(scope.FamilyID, id)
 }
 
+// retireReceipt marks a receipt that no longer belongs to an expense as expired in the
+// same transaction, so CleanupReceipts deletes it if the immediate delete fails.
+func retireReceipt(tx *sqlx.Tx, familyID, fileID int64) error {
+	_, err := tx.Exec(`UPDATE files SET owner_type = 'expired_receipt', owner_id = NULL WHERE id = ? AND family_id = ? AND owner_type = 'receipt'`, fileID, familyID)
+	return err
+}
+
 // DeleteExpense removes an expense and its receipt.
 func (s *Service) DeleteExpense(scope services.AccessScope, id int64) error {
 	if err := scope.Require(services.CapFinances); err != nil {
 		return err
 	}
-	e, err := s.expense(scope.FamilyID, id)
+	tx, err := s.db.Beginx()
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(`DELETE FROM expenses WHERE id = ? AND family_id = ?`, id, scope.FamilyID); err != nil {
+	defer func() { _ = tx.Rollback() }()
+	var receiptID *int64
+	if err := tx.QueryRowx(`SELECT receipt_file_id FROM expenses WHERE id = ? AND family_id = ? FOR UPDATE`, id, scope.FamilyID).Scan(&receiptID); err != nil {
 		return err
 	}
-	if e.ReceiptFileID != nil {
-		if err := s.d.Files.Delete(*e.ReceiptFileID, scope.FamilyID); err != nil {
+	if _, err := tx.Exec(`DELETE FROM expenses WHERE id = ? AND family_id = ?`, id, scope.FamilyID); err != nil {
+		return err
+	}
+	if receiptID != nil {
+		if err := retireReceipt(tx, scope.FamilyID, *receiptID); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if receiptID != nil {
+		if err := s.d.Files.Delete(*receiptID, scope.FamilyID); err != nil {
 			log.Printf("expense %d: delete receipt: %v", id, err)
 		}
 	}
