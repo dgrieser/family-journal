@@ -194,6 +194,14 @@ func (r *Repository) UpdateMember(familyID, memberID int64, role string, relatio
 // RemoveMember deletes a membership, refusing to remove the last owner.
 func (r *Repository) RemoveMember(familyID, memberID int64) error {
 	return r.withOwnerGuard(familyID, memberID, true, func(tx *sqlx.Tx) error {
+		// Open invitations to the removed member's address would let them rejoin.
+		if _, err := tx.Exec(`DELETE i FROM family_invites i
+			JOIN family_members fm ON fm.family_id = i.family_id
+			JOIN users u ON u.id = fm.user_id
+			WHERE fm.family_id = ? AND fm.id = ? AND i.accepted_at IS NULL
+			AND BINARY LOWER(TRIM(i.email)) = BINARY LOWER(TRIM(u.email))`, familyID, memberID); err != nil {
+			return err
+		}
 		_, err := tx.Exec(`DELETE FROM family_members WHERE family_id = ? AND id = ?`, familyID, memberID)
 		return err
 	})

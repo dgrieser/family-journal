@@ -228,7 +228,11 @@ func (s *Service) CreateExternal(ctx context.Context, scope services.AccessScope
 		return nil, httpx.Invalid("invalid visibility")
 	}
 	var n int
-	if err := s.DB.Get(&n, `SELECT COUNT(*) FROM external_calendars WHERE family_id = ?`, scope.FamilyID); err != nil {
+	// Only calendars that still sync count toward the limit (owner active and a member).
+	if err := s.DB.Get(&n, `SELECT COUNT(*) FROM external_calendars c
+		JOIN family_members fm ON fm.family_id = c.family_id AND fm.user_id = c.user_id
+		JOIN users u ON u.id = c.user_id AND u.active = TRUE
+		WHERE c.family_id = ?`, scope.FamilyID); err != nil {
 		return nil, err
 	}
 	if n >= maxCalendars {

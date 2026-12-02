@@ -65,7 +65,8 @@ const userFilesQuery = visibleDocumentsCTE + `SELECT %s FROM files f WHERE f.cre
 	AND ` + receiptAccess + ` ORDER BY f.id`
 
 // receiptAccess limits receipts (alias f) to users with finance rights in their family.
-const receiptAccess = `(f.owner_type <> 'receipt' OR EXISTS (SELECT 1 FROM family_members fm
+// Retired receipts (replaced or deleted expenses) are never exported.
+const receiptAccess = `f.owner_type <> 'expired_receipt' AND (f.owner_type <> 'receipt' OR EXISTS (SELECT 1 FROM family_members fm
 		WHERE fm.family_id = f.family_id AND fm.user_id = f.created_by_user_id AND fm.role IN ('owner', 'parent')))`
 
 // userFilesFallback selects all files of the user. It is used when the documents
@@ -93,16 +94,41 @@ var personalQueries = []personalQuery{
 	{"share_links", `SELECT id, family_id, target_type, target_id, permission, expires_at, revoked_at, created_at FROM share_links WHERE created_by_user_id = ? ORDER BY id`, false},
 	{"llm_usage", `SELECT id, family_id, purpose, model, input_tokens, output_tokens, success, created_at FROM llm_usage WHERE user_id = ? ORDER BY id`, false},
 	{"files", fmt.Sprintf(userFilesQuery, fileMetaColumns), false},
-	{"events_created", `SELECT * FROM events WHERE created_by_user_id = ? OR updated_by_user_id = ? ORDER BY starts_at`, false},
+	// Events the user created or edited, while still visible to them (family events,
+	// own private ones, as a member); otherwise only the dates of their activity.
+	{"events_created", `SELECT e.* FROM events e
+		JOIN family_members fm ON fm.family_id = e.family_id AND fm.user_id = ?
+		WHERE fm.user_id IN (e.created_by_user_id, e.updated_by_user_id)
+		AND (e.visibility = 'family' OR e.created_by_user_id = fm.user_id) ORDER BY e.starts_at`, false},
+	{"event_activity", `SELECT e.id,
+		CASE WHEN e.created_by_user_id = ? THEN e.created_at END AS created_at,
+		CASE WHEN e.updated_by_user_id = ? THEN e.updated_at END AS updated_at
+		FROM events e WHERE ? IN (e.created_by_user_id, e.updated_by_user_id)
+		AND NOT EXISTS (SELECT 1 FROM family_members fm WHERE fm.family_id = e.family_id AND fm.user_id = ?
+			AND (e.visibility = 'family' OR e.created_by_user_id = fm.user_id)) ORDER BY e.id`, false},
 	{"event_participations", `SELECT * FROM event_participants WHERE user_id = ? ORDER BY id`, false},
 	{"event_confirmations", `SELECT * FROM event_confirmations WHERE user_id = ? OR requested_by_user_id = ? ORDER BY id`, false},
 	{"event_reminders", `SELECT * FROM event_reminders WHERE user_id = ? ORDER BY id`, false},
 	{"calendar_feeds", `SELECT id, family_id, name, filter, last_used_at, created_at FROM calendar_feeds WHERE user_id = ? ORDER BY id`, true},
 	{"external_calendars", `SELECT id, family_id, name, color, visibility, last_sync_at, last_error, created_at FROM external_calendars WHERE user_id = ? ORDER BY id`, true},
-	{"contacts", `SELECT * FROM contacts WHERE created_by_user_id = ? OR updated_by_user_id = ? ORDER BY id`, true},
-	{"contact_phones", `SELECT d.* FROM contact_phones d JOIN contacts c ON c.id = d.contact_id WHERE c.created_by_user_id = ? OR c.updated_by_user_id = ? ORDER BY d.id`, true},
-	{"contact_emails", `SELECT d.* FROM contact_emails d JOIN contacts c ON c.id = d.contact_id WHERE c.created_by_user_id = ? OR c.updated_by_user_id = ? ORDER BY d.id`, true},
-	{"contact_hours", `SELECT d.* FROM contact_hours d JOIN contacts c ON c.id = d.contact_id WHERE c.created_by_user_id = ? OR c.updated_by_user_id = ? ORDER BY d.id`, true},
+	// Contacts (with details others may have changed since) only as a family member.
+	{"contacts", `SELECT c.* FROM contacts c JOIN family_members fm ON fm.family_id = c.family_id AND fm.user_id = ?
+		WHERE fm.user_id IN (c.created_by_user_id, c.updated_by_user_id) ORDER BY c.id`, true},
+	{"contact_activity", `SELECT c.id,
+		CASE WHEN c.created_by_user_id = ? THEN c.created_at END AS created_at,
+		CASE WHEN c.updated_by_user_id = ? THEN c.updated_at END AS updated_at
+		FROM contacts c WHERE ? IN (c.created_by_user_id, c.updated_by_user_id)
+		AND NOT EXISTS (SELECT 1 FROM family_members fm WHERE fm.family_id = c.family_id AND fm.user_id = ?)
+		ORDER BY c.id`, true},
+	{"contact_phones", `SELECT d.* FROM contact_phones d JOIN contacts c ON c.id = d.contact_id
+		JOIN family_members fm ON fm.family_id = c.family_id AND fm.user_id = ?
+		WHERE fm.user_id IN (c.created_by_user_id, c.updated_by_user_id) ORDER BY d.id`, true},
+	{"contact_emails", `SELECT d.* FROM contact_emails d JOIN contacts c ON c.id = d.contact_id
+		JOIN family_members fm ON fm.family_id = c.family_id AND fm.user_id = ?
+		WHERE fm.user_id IN (c.created_by_user_id, c.updated_by_user_id) ORDER BY d.id`, true},
+	{"contact_hours", `SELECT d.* FROM contact_hours d JOIN contacts c ON c.id = d.contact_id
+		JOIN family_members fm ON fm.family_id = c.family_id AND fm.user_id = ?
+		WHERE fm.user_id IN (c.created_by_user_id, c.updated_by_user_id) ORDER BY d.id`, true},
 	{"campaigns", `SELECT * FROM campaigns WHERE created_by_user_id = ? ORDER BY id`, true},
 	{"contact_attempts", `SELECT * FROM contact_attempts WHERE created_by_user_id = ? ORDER BY occurred_at`, true},
 	{"campaign_appointments", `SELECT * FROM campaign_appointments WHERE created_by_user_id = ? ORDER BY id`, true},
@@ -121,12 +147,23 @@ var personalQueries = []personalQuery{
 			AND (r.valid_to IS NULL OR r.valid_to >= {family_today})))))
 		ORDER BY r.id`, true},
 	{"child_record_activity", `SELECT id, created_at FROM child_records WHERE created_by_user_id = ? ORDER BY id`, true},
-	{"document_folders", `SELECT * FROM document_folders WHERE created_by_user_id = ? ORDER BY id`, true},
+	{"document_folders", visibleDocumentsCTE + `SELECT f.* FROM document_folders f JOIN visible_folders v ON v.id = f.id
+		WHERE f.created_by_user_id = ? ORDER BY f.id`, true},
 	{"documents", visibleDocumentsCTE + `SELECT d.* FROM documents d WHERE d.created_by_user_id = ? AND d.id IN (SELECT id FROM visible_documents) ORDER BY d.id`, true},
-	{"timetables", `SELECT * FROM timetables WHERE created_by_user_id = ? ORDER BY id`, true},
+	// Timetables (and their lessons) only as a family member; later changes by others
+	// are not the former member's data.
+	{"timetables", `SELECT t.* FROM timetables t JOIN family_members fm ON fm.family_id = t.family_id
+		AND fm.user_id = t.created_by_user_id WHERE t.created_by_user_id = ? ORDER BY t.id`, true},
 	{"timetable_lessons", `SELECT l.* FROM timetable_lessons l JOIN timetables t ON t.id = l.timetable_id
+		JOIN family_members fm ON fm.family_id = t.family_id AND fm.user_id = t.created_by_user_id
 		WHERE t.created_by_user_id = ? ORDER BY l.timetable_id, l.weekday, l.starts, l.week, l.id`, true},
-	{"lists", `SELECT * FROM lists WHERE created_by_user_id = ? ORDER BY id`, true},
+	{"timetable_activity", `SELECT t.id, t.created_at FROM timetables t WHERE t.created_by_user_id = ?
+		AND NOT EXISTS (SELECT 1 FROM family_members fm WHERE fm.family_id = t.family_id AND fm.user_id = t.created_by_user_id)
+		ORDER BY t.id`, true},
+	// Lists by the same visibility rule as their items.
+	{"lists", `SELECT l.* FROM lists l JOIN family_members fm ON fm.family_id = l.family_id AND fm.user_id = l.created_by_user_id
+		WHERE l.created_by_user_id = ? AND (l.visibility IN ('family', 'private')
+			OR (l.visibility = 'parents' AND fm.role IN ('owner', 'parent'))) ORDER BY l.id`, true},
 	// Item texts only from lists the user may still open (the list visibility of the
 	// lists feature); for the others only the user's own activity, without the text.
 	{"list_items", `SELECT i.* FROM list_items i

@@ -314,3 +314,32 @@ func TestAcceptInviteDefaultCategories(t *testing.T) {
 		t.Fatalf("edited default category was discarded: %v", err)
 	}
 }
+
+// Removing a member also deletes open invitations to their address.
+func TestRemoveMemberDeletesOpenInvites(t *testing.T) {
+	svc, repo := newMySQLService(t)
+	owner := activeUser(t, svc, repo, "rm-a@example.com")
+	ownerScope, _ := svc.ResolveScope(owner)
+	member := activeUser(t, svc, repo, "rm-b@example.com")
+	_, link, err := svc.CreateInvite(ownerScope, "rm-b@example.com", models.MemberParent, nil, "http://x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AcceptInvite(member.ID, link[len("http://x/invite/"):]); err != nil {
+		t.Fatal(err)
+	}
+	_, link2, err := svc.CreateInvite(ownerScope, "RM-B@example.com", models.MemberParent, nil, "http://x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var memberID int64
+	if err := repo.DB.Get(&memberID, `SELECT id FROM family_members WHERE user_id = ?`, member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RemoveMember(ownerScope, memberID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AcceptInvite(member.ID, link2[len("http://x/invite/"):]); err == nil {
+		t.Fatal("removed member rejoined through an open invitation")
+	}
+}

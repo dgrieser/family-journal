@@ -83,11 +83,16 @@ export const buildRRule = (r: Repeat): string => {
   return parts.join(';');
 };
 
-/** After moving a weekly series occurrence to another weekday, a single BYDAY follows it.
- * Other frequencies (e.g. monthly on a weekday) stay as they are. */
+/** After moving a weekly series occurrence to another weekday, its BYDAY values shift by
+ * the same number of days (MO,WE moved Monday to Tuesday becomes TU,TH). Other
+ * frequencies (e.g. monthly on a weekday) stay as they are. */
 export const shiftWeekday = (rrule: string, fromDate: string, toDate: string) => {
   if (!/(^|;)FREQ=WEEKLY(;|$)/i.test(rrule)) return rrule;
-  const m = /(^|;)BYDAY=([A-Z]{2})(;|$)/.exec(rrule);
-  if (!m || m[2] !== weekdayCode(fromDate)) return rrule;
-  return rrule.replace(`BYDAY=${m[2]}`, `BYDAY=${weekdayCode(toDate)}`);
+  const match = /(?:^|;)BYDAY=([A-Z]{2}(?:,[A-Z]{2})*)(?=;|$)/.exec(rrule);
+  if (!match) return rrule;
+  const days = match[1].split(',');
+  if (!days.includes(weekdayCode(fromDate)) || days.some((day) => !JS_TO_RRULE.includes(day))) return rrule;
+  const delta = weekdayOf(toDate) - weekdayOf(fromDate);
+  const shifted = days.map((day) => JS_TO_RRULE[(JS_TO_RRULE.indexOf(day) + delta + 7) % 7]);
+  return rrule.replace(`BYDAY=${match[1]}`, `BYDAY=${WEEKDAYS.filter((d) => shifted.includes(d)).join(',')}`);
 };

@@ -78,7 +78,11 @@ export const whenText = (iso: string, today: string) => (isToday(iso) ? `${today
 export const primaryPhone = (c: Pick<Contact, 'phones'>) => c.phones.find((p) => p.is_primary)?.number ?? c.phones[0]?.number ?? '';
 
 /** tel: link; keeps + and digits only. */
-export const telHref = (number: string) => `tel:${number.replace(/[^\d+]/g, '')}`;
+/** tel: link; drops the national trunk "(0)" after a country code (+49 (0)30 dials +4930). */
+export const telHref = (number: string) => {
+  const dial = number.replace(/^\s*((?:\+|00)[1-9]\d{0,2})[\s./-]*\(0\)/, '$1');
+  return `tel:${dial.replace(/[^\d+]/g, '')}`;
+};
 
 export const mailtoHref = (email: string, subject: string, body: string) =>
   `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;

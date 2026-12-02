@@ -647,3 +647,65 @@ func TestGDPRExportSkipsFilesLinkedToLockedDocuments(t *testing.T) {
 		t.Fatalf("files = %v", a.rows(t, "files"))
 	}
 }
+
+// Records a demoted or former member created stay out of the export once they could
+// no longer open them: private events of others they edited, parents-only lists and
+// folders, contacts and timetables after leaving, retired receipts.
+func TestGDPRExportRespectsCurrentAccess(t *testing.T) {
+	f := newGDPRFixture(t)
+	o, p := f.owner.UserID, f.parent.UserID
+	insert := func(q string, args ...any) int64 {
+		id, _ := f.exec(t, q, args...).LastInsertId()
+		return id
+	}
+	now := "UTC_TIMESTAMP()"
+	family := insert(`INSERT INTO events (family_id, title, starts_at, ends_at, created_by_user_id, created_at, updated_at) VALUES (?, 'Fest', `+now+`, `+now+`, ?, `+now+`, `+now+`)`, f.familyID, p)
+	private := insert(`INSERT INTO events (family_id, title, starts_at, ends_at, visibility, created_by_user_id, updated_by_user_id, created_at, updated_at) VALUES (?, 'Geheimtermin', `+now+`, `+now+`, 'private', ?, ?, `+now+`, `+now+`)`, f.familyID, o, p)
+	insert(`INSERT INTO lists (family_id, title, visibility, created_by_user_id, created_at, updated_at) VALUES (?, 'Elternliste', 'parents', ?, `+now+`, `+now+`)`, f.familyID, p)
+	insert(`INSERT INTO document_folders (family_id, name, parents_only, created_by_user_id, created_at, updated_at) VALUES (?, 'Geheimordner', TRUE, ?, `+now+`, `+now+`)`, f.familyID, p)
+	if err := os.WriteFile(filepath.Join(f.filesDir, "old.pdf"), []byte("%PDF-old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	insert(`INSERT INTO files (family_id, owner_type, file_name, original_name, file_type, file_size, sha256, created_by_user_id, created_at) VALUES (?, 'expired_receipt', 'old.pdf', 'Alt.pdf', 'application/pdf', 8, REPEAT('0', 64), ?, `+now+`)`, f.familyID, p)
+	f.exec(t, `UPDATE family_members SET role = 'caregiver' WHERE user_id = ?`, p)
+
+	status, a, body := f.export(t, f.parent)
+	if status != fiber.StatusOK {
+		t.Fatalf("export status %d: %s", status, body)
+	}
+	if got := ids(a.rows(t, "events_created")); len(got) != 1 || !got[family] {
+		t.Fatalf("events_created = %v", got)
+	}
+	if got := a.rows(t, "event_activity"); len(got) != 1 || got[0]["id"] != float64(private) {
+		t.Fatalf("event_activity = %v", got)
+	}
+	for _, secret := range []string{"Geheimtermin", "Elternliste", "Geheimordner", "%PDF-old"} {
+		for name, content := range a.files {
+			if bytes.Contains(content, []byte(secret)) {
+				t.Fatalf("%q exported in %s", secret, name)
+			}
+		}
+	}
+
+	// After leaving: contacts and timetables only as activity.
+	contact := insert(`INSERT INTO contacts (family_id, name, created_by_user_id, created_at, updated_at) VALUES (?, 'Praxis Neu', ?, `+now+`, `+now+`)`, f.familyID, p)
+	insert(`INSERT INTO contact_phones (contact_id, number, number_normalized) VALUES (?, '030 999', '030999')`, contact)
+	timetable := insert(`INSERT INTO timetables (family_id, person_id, name, created_by_user_id, created_at, updated_at) VALUES (?, ?, 'Klasse 4', ?, `+now+`, `+now+`)`, f.familyID, f.personID, p)
+	f.exec(t, `DELETE FROM family_members WHERE user_id = ?`, p)
+	resetExportLimits(t)
+	status, a, body = f.export(t, f.parent)
+	if status != fiber.StatusOK {
+		t.Fatalf("export status %d: %s", status, body)
+	}
+	for _, name := range []string{"contacts", "contact_phones", "timetables"} {
+		if len(a.rows(t, name)) != 0 {
+			t.Fatalf("%s exported after leaving: %v", name, a.rows(t, name))
+		}
+	}
+	if got := a.rows(t, "contact_activity"); len(got) != 1 || got[0]["id"] != float64(contact) {
+		t.Fatalf("contact_activity = %v", got)
+	}
+	if got := a.rows(t, "timetable_activity"); len(got) != 1 || got[0]["id"] != float64(timetable) {
+		t.Fatalf("timetable_activity = %v", got)
+	}
+}
