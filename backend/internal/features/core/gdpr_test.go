@@ -588,3 +588,62 @@ func TestGDPRExportHandoversOfFormerMember(t *testing.T) {
 		t.Fatalf("activity = %v", act)
 	}
 }
+
+// Without finance rights the export keeps the user's part of expenses but no titles,
+// notes or receipts; without discussion access no discussion content.
+func TestGDPRExportFinancesAndDiscussionsFollowAccess(t *testing.T) {
+	f := newGDPRFixture(t)
+	p := f.parent.UserID
+	now := "UTC_TIMESTAMP()"
+	exp, _ := f.exec(t, `INSERT INTO expenses (family_id, title, amount_cents, currency, spent_on, paid_by_user_id, split_mode, notes, created_by_user_id, created_at, updated_at)
+		VALUES (?, 'Arztrechnung', 4200, 'EUR', CURDATE(), ?, 'equal', 'Notiz der Mutter', ?, `+now+`, `+now+`)`, f.familyID, p, f.owner.UserID).LastInsertId()
+	disc, _ := f.exec(t, `INSERT INTO discussions (family_id, title, result_note, created_by, created_at, updated_at) VALUES (?, 'Schulwahl', 'Ergebnis geheim', ?, `+now+`, `+now+`)`, f.familyID, p).LastInsertId()
+	if err := os.WriteFile(filepath.Join(f.filesDir, "beleg.pdf"), []byte("%PDF-beleg"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `INSERT INTO files (family_id, owner_type, owner_id, file_name, original_name, file_type, file_size, sha256, created_by_user_id, created_at)
+		VALUES (?, 'receipt', ?, 'beleg.pdf', 'Beleg.pdf', 'application/pdf', 10, REPEAT('0', 64), ?, `+now+`)`, f.familyID, exp, p)
+	f.exec(t, `UPDATE family_members SET role = 'caregiver' WHERE user_id = ?`, p)
+
+	status, a, body := f.export(t, f.parent)
+	if status != fiber.StatusOK {
+		t.Fatalf("export status %d: %s", status, body)
+	}
+	if len(a.rows(t, "expenses")) != 0 || len(a.rows(t, "discussions")) != 0 || len(a.rows(t, "files")) != 0 {
+		t.Fatalf("content exported: expenses %v, discussions %v, files %v", a.rows(t, "expenses"), a.rows(t, "discussions"), a.rows(t, "files"))
+	}
+	for _, secret := range []string{"Arztrechnung", "Notiz der Mutter", "Ergebnis geheim", "%PDF-beleg"} {
+		for name, content := range a.files {
+			if bytes.Contains(content, []byte(secret)) {
+				t.Fatalf("%q exported in %s", secret, name)
+			}
+		}
+	}
+	act := a.rows(t, "expense_activity")
+	if len(act) != 1 || act[0]["paid_cents"] != float64(4200) {
+		t.Fatalf("expense_activity = %v", act)
+	}
+	if got := a.rows(t, "discussion_activity"); len(got) != 1 || got[0]["id"] != float64(disc) {
+		t.Fatalf("discussion_activity = %v", got)
+	}
+}
+
+// A file linked only through documents.file_id (owner not set) of a locked document is
+// not exported either.
+func TestGDPRExportSkipsFilesLinkedToLockedDocuments(t *testing.T) {
+	f := newGDPRFixture(t)
+	p := f.parent.UserID
+	now := "UTC_TIMESTAMP()"
+	locked, _ := f.exec(t, `INSERT INTO document_folders (family_id, name, parents_only, created_by_user_id, created_at, updated_at) VALUES (?, 'Gericht', TRUE, ?, `+now+`, `+now+`)`, f.familyID, p).LastInsertId()
+	file, _ := f.exec(t, `INSERT INTO files (family_id, owner_type, file_name, original_name, file_type, file_size, sha256, created_by_user_id, created_at)
+		VALUES (?, 'document', 'x.pdf', 'Beschluss.pdf', 'application/pdf', 5, REPEAT('0', 64), ?, `+now+`)`, f.familyID, p).LastInsertId()
+	f.exec(t, `INSERT INTO documents (family_id, folder_id, title, file_id, created_by_user_id, created_at, updated_at) VALUES (?, ?, 'Beschluss', ?, ?, `+now+`, `+now+`)`, f.familyID, locked, file, p)
+	f.exec(t, `UPDATE family_members SET role = 'caregiver' WHERE user_id = ?`, p)
+	status, a, body := f.export(t, f.parent)
+	if status != fiber.StatusOK {
+		t.Fatalf("export status %d: %s", status, body)
+	}
+	if len(a.rows(t, "files")) != 0 {
+		t.Fatalf("files = %v", a.rows(t, "files"))
+	}
+}

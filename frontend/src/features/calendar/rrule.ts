@@ -83,8 +83,10 @@ export const buildRRule = (r: Repeat): string => {
   return parts.join(';');
 };
 
-/** After moving a weekly series occurrence to another weekday, a single BYDAY follows it. */
+/** After moving a weekly series occurrence to another weekday, a single BYDAY follows it.
+ * Other frequencies (e.g. monthly on a weekday) stay as they are. */
 export const shiftWeekday = (rrule: string, fromDate: string, toDate: string) => {
+  if (!/(^|;)FREQ=WEEKLY(;|$)/i.test(rrule)) return rrule;
   const m = /(^|;)BYDAY=([A-Z]{2})(;|$)/.exec(rrule);
   if (!m || m[2] !== weekdayCode(fromDate)) return rrule;
   return rrule.replace(`BYDAY=${m[2]}`, `BYDAY=${weekdayCode(toDate)}`);

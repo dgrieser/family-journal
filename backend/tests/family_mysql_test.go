@@ -14,8 +14,9 @@ import (
 
 func newMySQLService(t *testing.T) (*services.Service, *repositories.Repository) {
 	t.Helper()
-	// UpdateFamily pins the zone of timed series (events.rrule_tz, migration 021).
-	conn := testdb.NewFor(t, "020_calendar.sql", "021_calendar_tz.sql")
+	// UpdateFamily pins the zone of timed series (events.rrule_tz, migration 021); the
+	// empty-family check reads expense categories (052).
+	conn := testdb.NewFor(t, "020_calendar.sql", "021_calendar_tz.sql", "052_finances.sql")
 	repo := repositories.New(conn)
 	return services.New(repo, repo, repo, repo, repo, repo, repo, email.New(email.Config{})), repo
 }
@@ -279,5 +280,37 @@ func TestTimezoneChangeRebasesAdjacentExceptions(t *testing.T) {
 	kiri, _ := time.LoadLocation(to)
 	if len(origs) != 2 || origs[0].In(kiri).Format("2006-01-02 15:04") != "2026-12-02 00:00" || origs[1].In(kiri).Format("2006-01-02 15:04") != "2026-12-03 00:00" {
 		t.Fatalf("rebased exceptions = %v", origs)
+	}
+}
+
+// Untouched default expense categories do not make a family content; a recolored one
+// does.
+func TestAcceptInviteDefaultCategories(t *testing.T) {
+	svc, repo := newMySQLService(t)
+	owner := activeUser(t, svc, repo, "cat-a@example.com")
+	ownerScope, _ := svc.ResolveScope(owner)
+	addDefaults := func(familyID int64) {
+		if _, err := repo.DB.Exec(`INSERT INTO expense_categories (family_id, default_key, name, color, sort_order, created_at, updated_at)
+			VALUES (?, 'school', 'Schule', '#3b82f6', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')`, familyID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plain := activeUser(t, svc, repo, "cat-b@example.com")
+	plainScope, _ := svc.ResolveScope(plain)
+	addDefaults(plainScope.FamilyID)
+	_, link, _ := svc.CreateInvite(ownerScope, "cat-b@example.com", models.MemberParent, nil, "http://x")
+	if err := svc.AcceptInvite(plain.ID, link[len("http://x/invite/"):]); err != nil {
+		t.Fatalf("untouched defaults blocked the move: %v", err)
+	}
+
+	edited := activeUser(t, svc, repo, "cat-c@example.com")
+	editedScope, _ := svc.ResolveScope(edited)
+	addDefaults(editedScope.FamilyID)
+	if _, err := repo.DB.Exec(`UPDATE expense_categories SET color = '#000000', updated_at = '2026-02-01 00:00:00' WHERE family_id = ?`, editedScope.FamilyID); err != nil {
+		t.Fatal(err)
+	}
+	_, link2, _ := svc.CreateInvite(ownerScope, "cat-c@example.com", models.MemberParent, nil, "http://x")
+	if err := svc.AcceptInvite(edited.ID, link2[len("http://x/invite/"):]); !errors.Is(err, services.ErrAlreadyMember) {
+		t.Fatalf("edited default category was discarded: %v", err)
 	}
 }

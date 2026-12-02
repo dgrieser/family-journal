@@ -57,15 +57,22 @@ const visibleDocumentsCTE = `WITH RECURSIVE visible_folders (id, family_id, role
 	) `
 
 // userFilesQuery selects the files uploaded by the user, except files of documents the
-// user may no longer open.
+// user may no longer open (by owner or by documents.file_id) and receipts once the user
+// no longer has finance rights (owner or parent).
 const userFilesQuery = visibleDocumentsCTE + `SELECT %s FROM files f WHERE f.created_by_user_id = ?
-	AND (f.owner_type <> 'document' OR f.owner_id IS NULL OR f.owner_id IN (SELECT id FROM visible_documents)) ORDER BY f.id`
+	AND (f.owner_type <> 'document' OR f.owner_id IS NULL OR f.owner_id IN (SELECT id FROM visible_documents))
+	AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.file_id = f.id AND d.id NOT IN (SELECT id FROM visible_documents))
+	AND ` + receiptAccess + ` ORDER BY f.id`
+
+// receiptAccess limits receipts (alias f) to users with finance rights in their family.
+const receiptAccess = `(f.owner_type <> 'receipt' OR EXISTS (SELECT 1 FROM family_members fm
+		WHERE fm.family_id = f.family_id AND fm.user_id = f.created_by_user_id AND fm.role IN ('owner', 'parent')))`
 
 // userFilesFallback selects all files of the user. It is used when the documents
 // feature tables are missing: then there are no document files to hide.
 const fileMetaColumns = "f.id, f.owner_type, f.owner_id, f.original_name, f.file_type, f.file_size, f.created_at"
 
-const userFilesFallback = `SELECT %s FROM files f WHERE f.created_by_user_id = ? ORDER BY f.id`
+const userFilesFallback = `SELECT %s FROM files f WHERE f.created_by_user_id = ? AND ` + receiptAccess + ` ORDER BY f.id`
 
 // personalQueries lists data that belongs to or was written by the user. Columns that
 // hold secrets (password and token hashes, URLs of private calendars) are left out.
@@ -154,11 +161,35 @@ var personalQueries = []personalQuery{
 		ORDER BY h.id`, true},
 	{"handover_settings", `SELECT * FROM handover_settings WHERE user_id = ?`, true},
 	{"expense_category_shares", `SELECT * FROM expense_category_shares WHERE user_id = ? ORDER BY id`, true},
-	{"expense_plans", `SELECT * FROM expense_plans WHERE created_by_user_id = ? OR paid_by_user_id = ? ORDER BY id`, true},
+	// Expenses and plans (titles, notes) only with finance rights (owner or parent);
+	// otherwise the user's own part without content.
+	{"expense_plans", `SELECT p.* FROM expense_plans p
+		JOIN family_members fm ON fm.family_id = p.family_id AND fm.user_id = ?
+		WHERE fm.role IN ('owner', 'parent') AND fm.user_id IN (p.created_by_user_id, p.paid_by_user_id) ORDER BY p.id`, true},
+	{"expense_plan_activity", `SELECT id, CASE WHEN created_by_user_id = ? THEN created_at END AS created_at,
+		CASE WHEN paid_by_user_id = ? THEN TRUE ELSE FALSE END AS designated_payer
+		FROM expense_plans WHERE ? IN (created_by_user_id, paid_by_user_id) ORDER BY id`, true},
 	{"expense_plan_shares", `SELECT * FROM expense_plan_shares WHERE user_id = ? ORDER BY id`, true},
-	{"expenses", `SELECT * FROM expenses WHERE created_by_user_id = ? OR paid_by_user_id = ? ORDER BY spent_on`, true},
+	{"expenses", `SELECT e.* FROM expenses e
+		JOIN family_members fm ON fm.family_id = e.family_id AND fm.user_id = ?
+		WHERE fm.role IN ('owner', 'parent') AND fm.user_id IN (e.created_by_user_id, e.paid_by_user_id) ORDER BY e.spent_on`, true},
+	{"expense_activity", `SELECT id, CASE WHEN created_by_user_id = ? THEN created_at END AS created_at,
+		CASE WHEN paid_by_user_id = ? THEN spent_on END AS paid_on,
+		CASE WHEN paid_by_user_id = ? THEN amount_cents END AS paid_cents,
+		CASE WHEN paid_by_user_id = ? THEN currency END AS paid_currency
+		FROM expenses WHERE ? IN (created_by_user_id, paid_by_user_id) ORDER BY id`, true},
 	{"expense_shares", `SELECT * FROM expense_shares WHERE user_id = ? ORDER BY id`, true},
-	{"discussions", `SELECT * FROM discussions WHERE created_by = ? OR closed_by = ? ORDER BY id`, true},
+	// Discussions (with result notes of others) only while the user may still open them:
+	// owners and parents all, caregivers as participants.
+	{"discussions", `SELECT d.* FROM discussions d
+		JOIN family_members fm ON fm.family_id = d.family_id AND fm.user_id = ?
+		WHERE fm.user_id IN (d.created_by, d.closed_by)
+		AND (fm.role IN ('owner', 'parent') OR (fm.role = 'caregiver' AND EXISTS (
+			SELECT 1 FROM discussion_participants dp WHERE dp.discussion_id = d.id AND dp.user_id = fm.user_id)))
+		ORDER BY d.id`, true},
+	{"discussion_activity", `SELECT id, CASE WHEN created_by = ? THEN created_at END AS created_at,
+		CASE WHEN closed_by = ? THEN closed_at END AS closed_at
+		FROM discussions WHERE ? IN (created_by, closed_by) ORDER BY id`, true},
 	{"discussion_participations", `SELECT * FROM discussion_participants WHERE user_id = ? ORDER BY discussion_id`, true},
 	{"discussion_messages", `SELECT * FROM discussion_messages WHERE user_id = ? ORDER BY created_at`, true},
 	{"discussion_reads", `SELECT * FROM discussion_reads WHERE user_id = ? ORDER BY discussion_id`, true},

@@ -281,23 +281,41 @@ func (s *Service) DeleteCampaign(scope services.AccessScope, id int64) error {
 	if err := scope.Require(services.CapCampaignsWrite); err != nil {
 		return err
 	}
-	if !scope.CanEditOthers() {
-		c, err := s.campaign(scope.FamilyID, id)
+	return s.inTx(func(tx *sqlx.Tx) error {
+		// Members who may not change others' records delete only their own campaigns,
+		// and only while no entry holds attempts of others (same rule as DeleteEntry).
+		if !scope.CanEditOthers() {
+			var own bool
+			if err := tx.Get(&own, `SELECT created_by_user_id <=> ? FROM campaigns WHERE id = ? AND family_id = ? FOR UPDATE`, scope.UserID, id, scope.FamilyID); err != nil {
+				return err
+			}
+			if !own {
+				return services.ErrPermission
+			}
+			// Lock entries before checking attempts so a concurrent insert cannot escape the check.
+			var entries []int64
+			if err := tx.Select(&entries, `SELECT id FROM campaign_entries WHERE campaign_id = ? ORDER BY id FOR UPDATE`, id); err != nil {
+				return err
+			}
+			var protected bool
+			if err := tx.Get(&protected, `SELECT EXISTS(SELECT 1 FROM contact_attempts a
+				JOIN campaign_entries e ON e.id = a.entry_id
+				WHERE e.campaign_id = ? AND NOT (a.created_by_user_id <=> ?))`, id, scope.UserID); err != nil {
+				return err
+			}
+			if protected {
+				return services.ErrPermission
+			}
+		}
+		res, err := tx.Exec(`DELETE FROM campaigns WHERE id = ? AND family_id = ?`, id, scope.FamilyID)
 		if err != nil {
 			return err
 		}
-		if c.CreatedByUserID == nil || *c.CreatedByUserID != scope.UserID {
-			return services.ErrPermission
+		if n, _ := res.RowsAffected(); n == 0 {
+			return sql.ErrNoRows
 		}
-	}
-	res, err := s.DB.Exec(`DELETE FROM campaigns WHERE id = ? AND family_id = ?`, id, scope.FamilyID)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return sql.ErrNoRows
-	}
-	return nil
+		return nil
+	})
 }
 
 const entryCols = `e.id, e.family_id, e.campaign_id, e.contact_id, e.status, e.priority, e.next_action_at, e.waitlist_position,

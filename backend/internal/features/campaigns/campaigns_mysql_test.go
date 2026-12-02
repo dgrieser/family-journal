@@ -530,3 +530,34 @@ func TestDeleteEntryProtectsOthersAttempts(t *testing.T) {
 		t.Fatalf("owner delete: %v", err)
 	}
 }
+
+// A caregiver may delete their own campaign only while it holds no attempts of others.
+func TestDeleteCampaignProtectsOthersAttempts(t *testing.T) {
+	f := newFixture(t)
+	s := f.s
+	camp, err := s.CreateCampaign(f.caregiver, CampaignInput{Title: "Ergo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.CreateContact(f.owner, practice("Praxis C", "", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := s.AddEntries(f.caregiver, camp.ID, AddEntriesInput{ContactID: c.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.LogAttempt(f.owner, entries[0].ID, AttemptInput{Channel: "email", Outcome: "sent"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteCampaign(f.caregiver, camp.ID); !errors.Is(err, services.ErrPermission) {
+		t.Fatalf("caregiver deleted others' attempts: %v", err)
+	}
+	own, err := s.CreateCampaign(f.caregiver, CampaignInput{Title: "Eigene"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteCampaign(f.caregiver, own.ID); err != nil {
+		t.Fatalf("own empty campaign: %v", err)
+	}
+}

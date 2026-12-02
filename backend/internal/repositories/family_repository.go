@@ -353,7 +353,10 @@ func familyIsEmpty(tx *sqlx.Tx, familyID, userID int64) (bool, error) {
 		case "document_folders":
 			query += " AND system_key IS NULL"
 		case "expense_categories":
-			query += " AND default_key IS NULL"
+			// A default category counts once it was edited (color) or got default shares;
+			// renamed ones already lost their default_key.
+			query += " AND (default_key IS NULL OR updated_at <> created_at" +
+				" OR EXISTS (SELECT 1 FROM expense_category_shares s WHERE s.category_id = expense_categories.id))"
 		}
 		query += ")"
 		var exists bool

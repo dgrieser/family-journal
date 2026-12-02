@@ -13,7 +13,7 @@ import { useAsync } from '../../lib/useAsync';
 import { extractError } from '../../utils/apiError';
 import { calendarApi } from './api';
 import { CATEGORIES, CATEGORY_COLORS, PALETTE, REMINDER_PRESETS, categoryLabel, reminderLabel } from './constants';
-import { buildRRule, parseRRule, WEEKDAYS, type Freq, type Repeat, type RepeatEnd } from './rrule';
+import { buildRRule, parseRRule, shiftWeekday, weekdayCode, WEEKDAYS, type Freq, type Repeat, type RepeatEnd } from './rrule';
 import { ScopeDialog } from './ScopeDialog';
 import { ConfirmationAnswer } from './ConfirmationAnswer';
 import { addDays, addMinutes, minutesBetween, wallDate, wallTime } from './time';
@@ -170,13 +170,24 @@ export const EventDialog = ({
   const originalRule = occ?.rrule ?? '';
   const ruleChanged = buildRRule(form.repeat) !== originalRule;
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => ({ ...f, [key]: value }));
-  const setRepeat = (patch: Partial<Repeat>) => setForm((f) => ({ ...f, repeat: { ...f.repeat, ...patch, custom: null, original: null } }));
+  // Weekdays picked in this dialog stay; otherwise a weekly rule on just the start's
+  // weekday follows a new start date: in the form for a new event, on save (series
+  // scopes only, like dragging in CalendarPage) for an existing series, so "this
+  // occurrence" stays available.
+  const weekdaysChosen = useRef(false);
+  const initialStartDate = useRef(form.startDate);
+  const setRepeat = (patch: Partial<Repeat>) => {
+    if (patch.byday !== undefined) weekdaysChosen.current = true;
+    setForm((f) => ({ ...f, repeat: { ...f.repeat, ...patch, custom: null, original: null } }));
+  };
 
   const changeStartDate = (v: string) => {
     if (!v) return;
     setForm((f) => {
       const days = Math.round((new Date(`${v}T00:00:00Z`).getTime() - new Date(`${f.startDate}T00:00:00Z`).getTime()) / 86400000);
-      return { ...f, startDate: v, endDate: addDays(f.endDate, days) };
+      const follow = !occ && !weekdaysChosen.current && f.repeat.byday.length === 1 && f.repeat.byday[0] === weekdayCode(f.startDate);
+      const repeat = follow ? { ...f.repeat, byday: [weekdayCode(v)] } : f.repeat;
+      return { ...f, startDate: v, endDate: addDays(f.endDate, days), repeat };
     });
   };
   const changeStartTime = (v: string) => {
@@ -201,6 +212,9 @@ export const EventDialog = ({
     setError(null);
     try {
       const input = toInput(form);
+      if (occ && scope !== 'this' && input.rrule && !weekdaysChosen.current) {
+        input.rrule = shiftWeekday(input.rrule, initialStartDate.current, form.startDate);
+      }
       if (occ) {
         await calendarApi.update(occ.id, { ...input, scope, occurrence_start: occ.occurrence_start });
       } else {
