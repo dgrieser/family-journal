@@ -362,7 +362,20 @@ func familyIsEmpty(tx *sqlx.Tx, familyID, userID int64) (bool, error) {
 		// Defaults that the app creates on its own do not count as content.
 		switch table {
 		case "hashtags":
-			query += " AND created_by_user_id IS NOT NULL"
+			// Default tags count once they were renamed.
+			q, args, err := sqlx.In(`SELECT EXISTS(SELECT 1 FROM hashtags WHERE family_id = ?
+				AND (created_by_user_id IS NOT NULL OR BINARY name NOT IN (?)))`, familyID, models.DefaultHashtags)
+			if err != nil {
+				return false, err
+			}
+			var custom bool
+			if err := tx.Get(&custom, q, args...); err != nil {
+				return false, err
+			}
+			if custom {
+				return false, nil
+			}
+			continue
 		case "document_folders":
 			query += " AND system_key IS NULL"
 		case "expense_categories":

@@ -125,7 +125,17 @@ var personalQueries = []personalQuery{
 		AND NOT EXISTS (SELECT 1 FROM family_members fm WHERE fm.family_id = e.family_id AND fm.user_id = ?
 			AND (e.visibility = 'family' OR e.created_by_user_id = fm.user_id)) ORDER BY e.id`, false},
 	{"event_participations", `SELECT * FROM event_participants WHERE user_id = ? ORDER BY id`, false},
-	{"event_confirmations", `SELECT * FROM event_confirmations WHERE user_id = ? OR requested_by_user_id = ? ORDER BY id`, false},
+	// Own answers always; answers of others to the user's requests only while the user
+	// can still see the event, otherwise only that the request was made.
+	{"event_confirmations", `SELECT c.* FROM event_confirmations c JOIN events e ON e.id = c.event_id
+		WHERE c.user_id = ? OR (c.requested_by_user_id = ? AND EXISTS (
+			SELECT 1 FROM family_members fm WHERE fm.family_id = e.family_id AND fm.user_id = c.requested_by_user_id
+			AND (e.visibility = 'family' OR e.created_by_user_id = fm.user_id))) ORDER BY c.id`, false},
+	{"event_confirmation_request_activity", `SELECT c.id, c.event_id, c.user_id, c.created_at
+		FROM event_confirmations c JOIN events e ON e.id = c.event_id
+		WHERE c.requested_by_user_id = ? AND c.user_id <> ? AND NOT EXISTS (
+			SELECT 1 FROM family_members fm WHERE fm.family_id = e.family_id AND fm.user_id = c.requested_by_user_id
+			AND (e.visibility = 'family' OR e.created_by_user_id = fm.user_id)) ORDER BY c.id`, false},
 	{"event_reminders", `SELECT * FROM event_reminders WHERE user_id = ? ORDER BY id`, false},
 	{"calendar_feeds", `SELECT id, family_id, name, filter, last_used_at, created_at FROM calendar_feeds WHERE user_id = ? ORDER BY id`, true},
 	{"external_calendars", `SELECT id, family_id, name, color, visibility, last_sync_at, last_error, created_at FROM external_calendars WHERE user_id = ? ORDER BY id`, true},
@@ -204,9 +214,16 @@ var personalQueries = []personalQuery{
 		CASE WHEN assignee_user_id = ? THEN TRUE ELSE FALSE END AS assigned_to_user
 		FROM list_items WHERE ? IN (created_by_user_id, assignee_user_id, done_by_user_id)
 		ORDER BY id`, true},
-	{"list_templates", `SELECT * FROM list_templates WHERE created_by_user_id = ? ORDER BY id`, true},
+	// Templates (others may have edited them since) only while the user is a family member.
+	{"list_templates", `SELECT t.* FROM list_templates t
+		JOIN family_members fm ON fm.family_id = t.family_id AND fm.user_id = t.created_by_user_id
+		WHERE t.created_by_user_id = ? ORDER BY t.id`, true},
 	{"list_template_items", `SELECT i.* FROM list_template_items i JOIN list_templates t ON t.id = i.template_id
+		JOIN family_members fm ON fm.family_id = t.family_id AND fm.user_id = t.created_by_user_id
 		WHERE t.created_by_user_id = ? ORDER BY i.template_id, i.sort_order, i.id`, true},
+	{"list_template_activity", `SELECT t.id, t.created_at FROM list_templates t WHERE t.created_by_user_id = ?
+		AND NOT EXISTS (SELECT 1 FROM family_members fm WHERE fm.family_id = t.family_id AND fm.user_id = t.created_by_user_id)
+		ORDER BY t.id`, true},
 	// Handover details (health, medication) only while the user is a family member;
 	// former members get their own part in each handover without content.
 	{"handovers", `SELECT h.* FROM handovers h

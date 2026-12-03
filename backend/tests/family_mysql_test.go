@@ -346,3 +346,19 @@ func TestRemoveMemberDeletesOpenInvites(t *testing.T) {
 		t.Fatal("removed member rejoined through an open invitation")
 	}
 }
+
+// A renamed default hashtag counts as content and keeps the family when a user accepts an invite.
+func TestAcceptInviteKeepsRenamedDefaultHashtags(t *testing.T) {
+	svc, repo := newMySQLService(t)
+	owner := activeUser(t, svc, repo, "tag-a@example.com")
+	ownerScope, _ := svc.ResolveScope(owner)
+	renamed := activeUser(t, svc, repo, "tag-b@example.com")
+	renamedScope, _ := svc.ResolveScope(renamed)
+	if _, err := repo.DB.Exec(`UPDATE hashtags SET name = 'Eigenes' WHERE family_id = ? AND name = ?`, renamedScope.FamilyID, models.DefaultHashtags[0]); err != nil {
+		t.Fatal(err)
+	}
+	_, link, _ := svc.CreateInvite(ownerScope, "tag-b@example.com", models.MemberParent, nil, "http://x")
+	if err := svc.AcceptInvite(renamed.ID, link[len("http://x/invite/"):]); !errors.Is(err, services.ErrAlreadyMember) {
+		t.Fatalf("renamed default hashtag was discarded: %v", err)
+	}
+}

@@ -455,13 +455,24 @@ func (s *Service) AddEntries(scope services.AccessScope, campaignID int64, in Ad
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Entry, 0, len(newIDs))
-	for _, id := range newIDs {
-		e, err := s.entry(scope.FamilyID, id)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, *e)
+	out := []Entry{}
+	if len(newIDs) == 0 {
+		return out, nil
+	}
+	// Load and enrich all new entries at once instead of once per entry.
+	q, args, err := sqlx.In(`SELECT `+entryCols+` FROM campaign_entries e
+		WHERE e.family_id = ? AND e.id IN (?) ORDER BY e.sort_order, e.id`, scope.FamilyID, newIDs)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.DB.Select(&out, s.DB.Rebind(q), args...); err != nil {
+		return nil, err
+	}
+	if len(out) != len(newIDs) {
+		return nil, sql.ErrNoRows
+	}
+	if err := s.enrichEntries(scope.FamilyID, out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

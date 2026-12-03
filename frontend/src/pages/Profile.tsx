@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Bell, Download, KeyRound, Save, User } from 'lucide-react';
 import api from '../api';
@@ -54,19 +54,31 @@ export const Profile = () => {
     }
   };
 
-  const togglePref = async (kind: string, field: 'in_app' | 'email', value: boolean) => {
+  // Per kind: the last saved and the last chosen state, and a queue of pending saves.
+  const prefWrites = useRef(new Map<string, { saved: Pref; desired: Pref; tail: Promise<void> }>());
+  const togglePref = (kind: string, field: 'in_app' | 'email', value: boolean) => {
     const current = (prefs.data ?? []).find((p) => p.kind === kind);
     if (!current) return;
-    const changed = { ...current, [field]: value };
-    prefs.setData((prefs.data ?? []).map((p) => (p.kind === kind ? changed : p)));
-    try {
-      // Only the changed kind is sent, so overlapping saves of different checkboxes never
-      // overwrite each other; the optimistic state stays as the source of truth.
-      await api.put<Pref[]>('/notification-prefs', [changed]);
-    } catch (err) {
-      show('error', extractError(err, t('error')));
-      void prefs.reload();
-    }
+    const write = prefWrites.current.get(kind) ?? { saved: current, desired: current, tail: Promise.resolve() };
+    const changed = { ...write.desired, [field]: value };
+    write.desired = changed;
+    prefWrites.current.set(kind, write);
+    const showDesired = () => prefs.setData((rows) => (rows ?? []).map((p) => (p.kind === kind ? write.desired : p)));
+    showDesired();
+    // Only the changed kind is sent, so saves of different kinds never overwrite each
+    // other; saves of the same kind run one after another, so the last choice wins.
+    write.tail = write.tail.then(async () => {
+      try {
+        await api.put<Pref[]>('/notification-prefs', [changed]);
+        write.saved = changed;
+      } catch (err) {
+        show('error', extractError(err, t('error')));
+        if (write.desired === changed) {
+          write.desired = write.saved;
+          showDesired();
+        }
+      }
+    });
   };
 
   const exportData = async () => {

@@ -102,7 +102,8 @@ func (s *Service) Create(familyID int64, targetType string, targetID int64, perm
 func (s *Service) List(familyID int64, targetType string, targetID int64) ([]Link, error) {
 	out := []Link{}
 	err := s.DB.Select(&out, `SELECT id, family_id, target_type, target_id, token_hash, permission, expires_at, revoked_at, created_at
-		FROM share_links WHERE family_id = ? AND target_type = ? AND target_id = ? AND revoked_at IS NULL ORDER BY created_at DESC`, familyID, targetType, targetID)
+		FROM share_links WHERE family_id = ? AND target_type = ? AND target_id = ? AND revoked_at IS NULL
+		AND (expires_at IS NULL OR expires_at >= UTC_TIMESTAMP(6)) ORDER BY created_at DESC`, familyID, targetType, targetID)
 	return out, err
 }
 

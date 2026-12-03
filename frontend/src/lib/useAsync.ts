@@ -56,7 +56,12 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]) {
     [],
   );
 
-  const setData = useCallback((data: T | null) => setState((s) => ({ ...s, data })), []);
+  // Accepts a value or an updater (for changes that apply later, e.g. after a save).
+  const setData = useCallback(
+    (data: T | null | ((prev: T | null) => T | null)) =>
+      setState((s) => ({ ...s, data: typeof data === 'function' ? (data as (prev: T | null) => T | null)(s.data) : data })),
+    [],
+  );
 
   // After a dependency change, stale data of the previous request is hidden until the new data arrives.
   const current = state.key === key;

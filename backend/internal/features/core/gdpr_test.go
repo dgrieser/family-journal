@@ -709,3 +709,37 @@ func TestGDPRExportRespectsCurrentAccess(t *testing.T) {
 		t.Fatalf("timetable_activity = %v", got)
 	}
 }
+
+// Former members keep only activity for their list templates and for confirmations
+// they requested; answers of others and template content stay out.
+func TestGDPRExportTemplatesAndConfirmationsOfFormerMember(t *testing.T) {
+	f := newGDPRFixture(t)
+	p := f.parent.UserID
+	now := "UTC_TIMESTAMP()"
+	tpl, _ := f.exec(t, `INSERT INTO list_templates (family_id, title, created_by_user_id, created_at, updated_at) VALUES (?, 'Urlaubsliste', ?, `+now+`, `+now+`)`, f.familyID, p).LastInsertId()
+	ev, _ := f.exec(t, `INSERT INTO events (family_id, title, starts_at, ends_at, created_by_user_id, created_at, updated_at) VALUES (?, 'Fest', `+now+`, `+now+`, ?, `+now+`, `+now+`)`, f.familyID, f.owner.UserID).LastInsertId()
+	conf, _ := f.exec(t, `INSERT INTO event_confirmations (event_id, user_id, status, comment, requested_by_user_id, created_at) VALUES (?, ?, 'declined', 'Antwort privat', ?, `+now+`)`, ev, f.owner.UserID, p).LastInsertId()
+
+	status, a, body := f.export(t, f.parent)
+	if status != fiber.StatusOK {
+		t.Fatalf("export status %d: %s", status, body)
+	}
+	if !ids(a.rows(t, "list_templates"))[tpl] || !ids(a.rows(t, "event_confirmations"))[conf] {
+		t.Fatalf("member: templates %v, confirmations %v", a.rows(t, "list_templates"), a.rows(t, "event_confirmations"))
+	}
+
+	f.exec(t, `DELETE FROM family_members WHERE user_id = ?`, p)
+	resetExportLimits(t)
+	status, a, body = f.export(t, f.parent)
+	if status != fiber.StatusOK {
+		t.Fatalf("export status %d: %s", status, body)
+	}
+	data := a.files["data.json"]
+	if len(a.rows(t, "list_templates")) != 0 || len(a.rows(t, "event_confirmations")) != 0 ||
+		bytes.Contains(data, []byte("Urlaubsliste")) || bytes.Contains(data, []byte("Antwort privat")) {
+		t.Fatalf("former member got content: templates %v, confirmations %v", a.rows(t, "list_templates"), a.rows(t, "event_confirmations"))
+	}
+	if !ids(a.rows(t, "list_template_activity"))[tpl] || !ids(a.rows(t, "event_confirmation_request_activity"))[conf] {
+		t.Fatalf("activity: templates %v, confirmations %v", a.rows(t, "list_template_activity"), a.rows(t, "event_confirmation_request_activity"))
+	}
+}

@@ -184,10 +184,12 @@ func (s *Service) Delete(id, familyID int64) error {
 	if err != nil {
 		return err
 	}
-	if _, err := s.DB.Exec(`DELETE FROM files WHERE id = ? AND family_id = ?`, id, familyID); err != nil {
+	// Remove the file on disk first: if that fails, the row (and with it the file name)
+	// stays, so a later delete or cleanup can try again.
+	if err := os.Remove(filepath.Join(s.Dir, filepath.Base(f.FileName))); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := os.Remove(filepath.Join(s.Dir, filepath.Base(f.FileName))); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if _, err := s.DB.Exec(`DELETE FROM files WHERE id = ? AND family_id = ?`, id, familyID); err != nil {
 		return err
 	}
 	return nil
