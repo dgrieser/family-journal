@@ -239,6 +239,14 @@ export const CalendarPage = () => {
     const input = { ...prompt.input };
     if (scope !== 'this' && input.rrule) input.rrule = shiftWeekday(input.rrule, wallDate(o.start), input.start.slice(0, 10));
     try {
+      // A modified occurrence may carry its own title, description and location; moving
+      // the series must keep the series values instead of copying the exception's.
+      if (scope !== 'this' && o.modified) {
+        const master = await calendarApi.get(o.id);
+        input.title = master.title;
+        input.description = master.description;
+        input.location = master.location;
+      }
       await calendarApi.update(o.id, { ...input, scope, occurrence_start: o.occurrence_start });
       reload();
     } catch (err) {

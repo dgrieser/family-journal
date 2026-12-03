@@ -75,7 +75,9 @@ func (d *Deps) AI(scope services.AccessScope) (*llm.Client, error) {
 }
 
 // reserveAI counts the hourly budget and stores a pending usage row in one transaction
-// (the family row is locked), so concurrent requests cannot exceed the limit. RecordAI
+// (the family row is locked), so concurrent requests cannot exceed the limit. The consent
+// is checked again under the lock, so a request that started before AI was disabled in
+// the family settings does not reach the provider. RecordAI
 // completes the reservation; unfinished reservations keep counting for an hour.
 func (d *Deps) reserveAI(scope services.AccessScope) error {
 	tx, err := d.DB.Beginx()
@@ -83,9 +85,12 @@ func (d *Deps) reserveAI(scope services.AccessScope) error {
 		return err
 	}
 	defer tx.Rollback()
-	var locked int64
-	if err := tx.Get(&locked, `SELECT id FROM families WHERE id = ? FOR UPDATE`, scope.FamilyID); err != nil {
+	var enabled bool
+	if err := tx.Get(&enabled, `SELECT llm_enabled FROM families WHERE id = ? FOR UPDATE`, scope.FamilyID); err != nil {
 		return err
+	}
+	if !enabled {
+		return ErrAIDisabled
 	}
 	var n int
 	if err := tx.Get(&n, `SELECT COUNT(*) FROM llm_usage WHERE family_id = ? AND created_at > ?`, scope.FamilyID, time.Now().UTC().Add(-time.Hour)); err != nil {

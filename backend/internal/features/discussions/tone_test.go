@@ -59,6 +59,9 @@ func TestToneCheckAI(t *testing.T) {
 	f := newFixture(t)
 	fam := f.family(t, "Familie")
 	fam.LLMEnabled = true
+	if _, err := f.db.Exec(`UPDATE families SET llm_enabled = TRUE WHERE id = ?`, fam.ID); err != nil {
+		t.Fatal(err)
+	}
 	owner := f.member(t, fam, "mum@example.com", models.MemberOwner)
 	viewer := f.member(t, fam, "viewer@example.com", models.MemberViewer)
 

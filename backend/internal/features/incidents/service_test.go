@@ -33,7 +33,7 @@ func newFixture(t *testing.T) *fixture {
 
 func (f *fixture) family(t *testing.T) *models.Family {
 	t.Helper()
-	res, err := f.db.Exec(`INSERT INTO families (name, created_at, updated_at) VALUES ('Familie', UTC_TIMESTAMP(), UTC_TIMESTAMP())`)
+	res, err := f.db.Exec(`INSERT INTO families (name, llm_enabled, created_at, updated_at) VALUES ('Familie', TRUE, UTC_TIMESTAMP(), UTC_TIMESTAMP())`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,6 +199,13 @@ func TestFactualize(t *testing.T) {
 	scope.Family = &off
 	if _, _, err := fz.Factualize(context.Background(), scope, inc.ID); !errors.Is(err, platform.ErrAIDisabled) {
 		t.Fatalf("disabled err = %v", err)
+	}
+	// Consent revoked after the request scope was loaded: the check under the lock wins.
+	if _, err := f.db.Exec(`UPDATE families SET llm_enabled = FALSE WHERE id = ?`, fam.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := fz.Factualize(context.Background(), dad, inc.ID); !errors.Is(err, platform.ErrAIDisabled) {
+		t.Fatalf("revoked err = %v", err)
 	}
 	if len(m.Calls()) != 1 {
 		t.Fatal("unexpected LLM calls")

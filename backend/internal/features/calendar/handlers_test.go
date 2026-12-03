@@ -80,6 +80,12 @@ func TestHandlers(t *testing.T) {
 	if res, body = do("GET", "/api/v1/events/confirmations/pending", nil, ""); res.StatusCode != http.StatusOK || body != "[]" {
 		t.Fatalf("pending: %d %s", res.StatusCode, body)
 	}
+	// An invalid persons filter is rejected instead of being ignored (which would widen it).
+	for _, path := range []string{"/api/v1/events", "/api/v1/events/export.ics"} {
+		if res, _ = do("GET", path+"?from=2026-12-01&to=2026-12-31&persons=1,x", nil, ""); res.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s invalid persons: %d", path, res.StatusCode)
+		}
+	}
 	if res, _ = do("GET", "/api/v1/events?from=2026-12-01", nil, ""); res.StatusCode != http.StatusBadRequest {
 		t.Fatalf("missing to: %d", res.StatusCode)
 	}

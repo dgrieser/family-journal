@@ -390,6 +390,9 @@ func TestReceiptUpload(t *testing.T) {
 	m.Reply(`{"merchant":"Drogerie","date":"2026-11-28","total_cents":1299,"currency":"eur","category_guess":"health"}`)
 	f.d.LLM = m.Client()
 	f.owner.Family.LLMEnabled = true
+	if _, err := f.d.DB.Exec(`UPDATE families SET llm_enabled = TRUE WHERE id = ?`, f.owner.FamilyID); err != nil {
+		t.Fatal(err)
+	}
 	res, err = f.s.UploadReceipt(context.Background(), f.owner, uploadHeader(t, "bon.png", pngBytes))
 	if err != nil {
 		t.Fatal(err)

@@ -31,14 +31,20 @@ func queryRange(c *fiber.Ctx, loc *time.Location) (time.Time, time.Time, error) 
 	return from.UTC(), to.UTC(), nil
 }
 
-func queryFilter(c *fiber.Ctx) ListFilter {
-	f := ListFilter{PersonIDs: httpx.QueryIDs(c, "persons")}
+// queryFilter reads the persons and categories filter. An invalid persons list is
+// rejected instead of being dropped, so it never widens the result.
+func queryFilter(c *fiber.Ctx) (ListFilter, error) {
+	persons, err := httpx.QueryIDList(c, "persons")
+	if err != nil {
+		return ListFilter{}, err
+	}
+	f := ListFilter{PersonIDs: persons}
 	for _, v := range strings.Split(c.Query("categories"), ",") {
 		if v = strings.TrimSpace(v); v != "" {
 			f.Categories = append(f.Categories, v)
 		}
 	}
-	return f
+	return f, nil
 }
 
 func (h *handler) list(c *fiber.Ctx) error {
@@ -47,7 +53,11 @@ func (h *handler) list(c *fiber.Ctx) error {
 	if err != nil {
 		return httpx.Error(err, "")
 	}
-	items, err := h.svc.List(scope, from, to, queryFilter(c))
+	filter, err := queryFilter(c)
+	if err != nil {
+		return httpx.Error(err, "")
+	}
+	items, err := h.svc.List(scope, from, to, filter)
 	if err != nil {
 		return httpx.Error(err, "failed to list events")
 	}
@@ -258,7 +268,11 @@ func (h *handler) exportICS(c *fiber.Ctx) error {
 	if err != nil {
 		return httpx.Error(err, "")
 	}
-	body, err := h.svc.Export(scope, from, to, queryFilter(c))
+	filter, err := queryFilter(c)
+	if err != nil {
+		return httpx.Error(err, "")
+	}
+	body, err := h.svc.Export(scope, from, to, filter)
 	if err != nil {
 		return httpx.Error(err, "failed to export events")
 	}
