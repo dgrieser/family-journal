@@ -263,8 +263,15 @@ func (s *Service) DeletePlan(scope services.AccessScope, id int64, deleteExpense
 	defer func() { _ = tx.Rollback() }()
 	var receipts []int64
 	if deleteExpenses {
-		if err := tx.Select(&receipts, `SELECT receipt_file_id FROM expenses WHERE plan_id = ? AND family_id = ? AND receipt_file_id IS NOT NULL`, id, scope.FamilyID); err != nil {
+		if err := tx.Select(&receipts, `SELECT receipt_file_id FROM expenses WHERE plan_id = ? AND family_id = ? AND receipt_file_id IS NOT NULL FOR UPDATE`, id, scope.FamilyID); err != nil {
 			return err
+		}
+		// Retired in the same transaction: if the process stops before the files are
+		// deleted, CleanupReceipts removes them and the export never includes them.
+		for _, fid := range receipts {
+			if err := retireReceipt(tx, scope.FamilyID, fid); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(`DELETE FROM expenses WHERE plan_id = ? AND family_id = ?`, id, scope.FamilyID); err != nil {
 			return err

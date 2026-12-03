@@ -360,3 +360,25 @@ func TestScanAndFileEndpoints(t *testing.T) {
 		t.Fatalf("viewer delete status %d", res.StatusCode)
 	}
 }
+
+// After the child is deleted, its folder is an ordinary folder that can be removed.
+func TestChildFolderOfDeletedChildCanBeDeleted(t *testing.T) {
+	f := newFixture(t)
+	folders, err := f.s.ListFolders(f.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	childRoot := folderBy(folders, func(x Folder) bool { return x.PersonID != nil && *x.PersonID == f.childID })
+	if childRoot == nil {
+		t.Fatal("child folder missing")
+	}
+	if err := f.s.DeleteFolder(f.owner, childRoot.ID); err == nil {
+		t.Fatal("child folder deleted while the child exists")
+	}
+	if _, err := f.s.DB.Exec(`DELETE FROM persons WHERE id = ?`, f.childID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.DeleteFolder(f.owner, childRoot.ID); err != nil {
+		t.Fatalf("orphaned child folder: %v", err)
+	}
+}

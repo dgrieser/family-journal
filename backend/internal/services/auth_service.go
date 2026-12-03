@@ -43,7 +43,9 @@ func (s *Service) Register(userEmail, password, inviteToken string) (*models.Use
 		Email:    userEmail,
 		Password: string(hash),
 		Role:     models.RoleUser,
-		IsActive: invite != nil,
+		// Invited accounts become active together with the accepted invitation (one
+		// transaction), so a failed acceptance never leaves a usable account behind.
+		IsActive: false,
 	}
 	if err := s.Users.CreateUser(user); err != nil {
 		if errors.Is(err, models.ErrDuplicate) {
@@ -53,13 +55,14 @@ func (s *Service) Register(userEmail, password, inviteToken string) (*models.Use
 	}
 
 	if invite != nil {
-		if err := s.AcceptInvite(user.ID, inviteToken); err != nil {
+		if err := s.acceptInvite(user.ID, inviteToken, true); err != nil {
 			// Do not leave an active account behind that skipped admin approval.
 			if delErr := s.Users.DeleteUser(user.ID); delErr != nil {
 				log.Printf("register: rollback of user %d failed: %v", user.ID, delErr)
 			}
 			return nil, err
 		}
+		user.IsActive = true
 		return user, nil
 	}
 

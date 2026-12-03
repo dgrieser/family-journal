@@ -48,7 +48,9 @@ type FamilyRepository interface {
 	ListOpenInvites(familyID int64) ([]models.FamilyInvite, error)
 	GetInviteByTokenHash(hash string) (*models.FamilyInvite, error)
 	DeleteInvite(familyID, inviteID int64) error
-	AcceptInvite(inviteID, familyID, userID int64, role string, relationship *string) error
+	// AcceptInvite adds the user to the family; activate also activates the account in
+	// the same transaction (registration with an invitation).
+	AcceptInvite(inviteID, familyID, userID int64, role string, relationship *string, activate bool) error
 }
 
 type PersonRepository interface {

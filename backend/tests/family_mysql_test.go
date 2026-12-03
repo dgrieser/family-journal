@@ -70,6 +70,9 @@ func TestFamilyInviteFlowAndIsolation(t *testing.T) {
 	if !grandma.IsActive {
 		t.Fatal("invited user should be active")
 	}
+	if stored, err := repo.GetUserByID(grandma.ID); err != nil || !stored.IsActive {
+		t.Fatalf("stored invited user not active: %+v %v", stored, err)
+	}
 	gScope, err := svc.ResolveScope(grandma)
 	if err != nil {
 		t.Fatal(err)

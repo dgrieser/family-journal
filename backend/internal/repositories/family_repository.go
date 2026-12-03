@@ -282,7 +282,7 @@ func (r *Repository) DeleteInvite(familyID, inviteID int64) error {
 // AcceptInvite marks the invite as used and adds the user to the family. If the user
 // already belongs to another family that has no other members and no content of their
 // own, membership is moved; otherwise ErrDuplicate is returned.
-func (r *Repository) AcceptInvite(inviteID, familyID, userID int64, role string, relationship *string) error {
+func (r *Repository) AcceptInvite(inviteID, familyID, userID int64, role string, relationship *string, activate bool) error {
 	tx, err := r.DB.Beginx()
 	if err != nil {
 		return err
@@ -331,6 +331,11 @@ func (r *Repository) AcceptInvite(inviteID, familyID, userID int64, role string,
 	if _, err := tx.Exec(`INSERT INTO family_members (family_id, user_id, role, relationship, created_at, updated_at) VALUES (?, ?, ?, ?, NOW(), NOW())`,
 		familyID, userID, role, relationship); err != nil {
 		return err
+	}
+	if activate {
+		if _, err := tx.Exec(`UPDATE users SET active = TRUE, updated_at = NOW() WHERE id = ?`, userID); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

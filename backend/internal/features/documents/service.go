@@ -126,7 +126,9 @@ func loadTreeWith(q sqlx.Queryer, scope services.AccessScope) (*tree, error) {
 	var list []Folder
 	err := sqlx.Select(q, &list, `SELECT f.id, f.parent_id,
 			COALESCE(CASE WHEN f.system_key LIKE 'child:%' THEN p.name END, f.name) AS name,
-			f.person_id, f.parents_only, f.system_key,
+			f.person_id, f.parents_only,
+			-- A child folder whose child was deleted is an ordinary folder again.
+			CASE WHEN f.person_id IS NULL AND f.system_key LIKE 'child:%' THEN NULL ELSE f.system_key END AS system_key,
 			(SELECT COUNT(*) FROM documents d WHERE d.folder_id = f.id AND d.family_id = f.family_id) AS document_count
 		FROM document_folders f LEFT JOIN persons p ON p.id = f.person_id AND p.family_id = f.family_id
 		WHERE f.family_id = ? ORDER BY f.system_key IS NULL, name, f.id`, scope.FamilyID)

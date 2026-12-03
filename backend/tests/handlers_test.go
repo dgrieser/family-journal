@@ -138,7 +138,7 @@ func (f *fakeRepo) GetInviteByTokenHash(hash string) (*models.FamilyInvite, erro
 	return nil, sql.ErrNoRows
 }
 func (f *fakeRepo) DeleteInvite(familyID, inviteID int64) error { return nil }
-func (f *fakeRepo) AcceptInvite(inviteID, familyID, userID int64, role string, relationship *string) error {
+func (f *fakeRepo) AcceptInvite(inviteID, familyID, userID int64, role string, relationship *string, activate bool) error {
 	return nil
 }
 

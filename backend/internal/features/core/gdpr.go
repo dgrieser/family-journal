@@ -81,13 +81,31 @@ var personalQueries = []personalQuery{
 	{"user", `SELECT id, email, role, active, display_name, locale, created_at, updated_at FROM users WHERE id = ?`, false},
 	{"family_membership", `SELECT fm.family_id, f.name AS family_name, fm.role, fm.relationship, fm.created_at FROM family_members fm JOIN families f ON f.id = fm.family_id WHERE fm.user_id = ?`, false},
 	{"family_invites", `SELECT id, family_id, email, role, relationship, invited_by_user_id, accepted_by_user_id, expires_at, accepted_at, created_at FROM family_invites WHERE invited_by_user_id = ? OR accepted_by_user_id = ? ORDER BY id`, false},
-	{"persons", `SELECT id, name, description, is_child, created_at, updated_at FROM persons WHERE created_by_user_id = ? ORDER BY id`, false},
-	{"hashtags", `SELECT id, name, created_at FROM hashtags WHERE created_by_user_id = ? ORDER BY id`, false},
-	{"posts", `SELECT id, date, text, created_at, updated_at FROM posts WHERE user_id = ? ORDER BY date`, false},
+	// Persons, hashtags and posts can be edited by other members later: their content
+	// only while the user is a member, the dates of their activity otherwise.
+	{"persons", `SELECT p.id, p.name, p.description, p.is_child, p.created_at, p.updated_at FROM persons p
+		JOIN family_members fm ON fm.family_id = p.family_id AND fm.user_id = p.created_by_user_id
+		WHERE p.created_by_user_id = ? ORDER BY p.id`, false},
+	{"person_activity", `SELECT p.id, p.created_at FROM persons p WHERE p.created_by_user_id = ?
+		AND NOT EXISTS (SELECT 1 FROM family_members fm WHERE fm.family_id = p.family_id AND fm.user_id = ?) ORDER BY p.id`, false},
+	{"hashtags", `SELECT h.id, h.name, h.created_at FROM hashtags h
+		JOIN family_members fm ON fm.family_id = h.family_id AND fm.user_id = h.created_by_user_id
+		WHERE h.created_by_user_id = ? ORDER BY h.id`, false},
+	{"hashtag_activity", `SELECT h.id, h.created_at FROM hashtags h WHERE h.created_by_user_id = ?
+		AND NOT EXISTS (SELECT 1 FROM family_members fm WHERE fm.family_id = h.family_id AND fm.user_id = ?) ORDER BY h.id`, false},
+	{"posts", `SELECT p.id, p.date, p.text, p.created_at, p.updated_at FROM posts p
+		JOIN family_members fm ON fm.family_id = p.family_id AND fm.user_id = p.user_id
+		WHERE p.user_id = ? ORDER BY p.date`, false},
+	{"post_activity", `SELECT p.id, p.created_at FROM posts p WHERE p.user_id = ?
+		AND NOT EXISTS (SELECT 1 FROM family_members fm WHERE fm.family_id = p.family_id AND fm.user_id = ?) ORDER BY p.id`, false},
 	// Attachments count for the member who uploaded them. Legacy rows without an
 	// uploader (from before migration 062) are attributed to the post author.
 	{"attachments", `SELECT a.id, a.post_id, a.file_name, a.file_type, a.file_size, a.created_at FROM attachments a JOIN posts p ON p.id = a.post_id WHERE COALESCE(a.uploaded_by_user_id, p.user_id) = ? ORDER BY a.id`, false},
-	{"merged_person_descriptions", `SELECT m.person_id, p.name AS person_name, m.description FROM merged_person_descriptions m JOIN persons p ON p.id = m.person_id WHERE m.created_by_user_id = ?`, false},
+	// The description is the user's own text; the current person name only as a member.
+	{"merged_person_descriptions", `SELECT m.person_id, CASE WHEN fm.user_id IS NOT NULL THEN p.name END AS person_name, m.description
+		FROM merged_person_descriptions m JOIN persons p ON p.id = m.person_id
+		LEFT JOIN family_members fm ON fm.family_id = p.family_id AND fm.user_id = m.created_by_user_id
+		WHERE m.created_by_user_id = ?`, false},
 	{"comments", `SELECT id, post_id, text, created_at, updated_at FROM comments WHERE user_id = ? ORDER BY created_at`, false},
 	{"notifications", `SELECT kind, title, body, link, read_at, created_at FROM notifications WHERE user_id = ? AND hidden = FALSE ORDER BY created_at`, false},
 	{"notification_prefs", `SELECT kind, in_app, email FROM notification_prefs WHERE user_id = ?`, false},
@@ -129,8 +147,15 @@ var personalQueries = []personalQuery{
 	{"contact_hours", `SELECT d.* FROM contact_hours d JOIN contacts c ON c.id = d.contact_id
 		JOIN family_members fm ON fm.family_id = c.family_id AND fm.user_id = ?
 		WHERE fm.user_id IN (c.created_by_user_id, c.updated_by_user_id) ORDER BY d.id`, true},
-	{"campaigns", `SELECT * FROM campaigns WHERE created_by_user_id = ? ORDER BY id`, true},
-	{"contact_attempts", `SELECT * FROM contact_attempts WHERE created_by_user_id = ? ORDER BY occurred_at`, true},
+	// Campaigns and attempts can be edited by others later: content only as a member.
+	{"campaigns", `SELECT c.* FROM campaigns c JOIN family_members fm ON fm.family_id = c.family_id AND fm.user_id = c.created_by_user_id
+		WHERE c.created_by_user_id = ? ORDER BY c.id`, true},
+	{"campaign_activity", `SELECT c.id, c.created_at FROM campaigns c WHERE c.created_by_user_id = ?
+		AND NOT EXISTS (SELECT 1 FROM family_members fm WHERE fm.family_id = c.family_id AND fm.user_id = ?) ORDER BY c.id`, true},
+	{"contact_attempts", `SELECT a.* FROM contact_attempts a JOIN family_members fm ON fm.family_id = a.family_id AND fm.user_id = a.created_by_user_id
+		WHERE a.created_by_user_id = ? ORDER BY a.occurred_at`, true},
+	{"contact_attempt_activity", `SELECT a.id, a.created_at FROM contact_attempts a WHERE a.created_by_user_id = ?
+		AND NOT EXISTS (SELECT 1 FROM family_members fm WHERE fm.family_id = a.family_id AND fm.user_id = ?) ORDER BY a.id`, true},
 	{"campaign_appointments", `SELECT * FROM campaign_appointments WHERE created_by_user_id = ? ORDER BY id`, true},
 	// Child data follows the access rules of the children feature: owners and parents
 	// read everything, caregivers only emergency data and current medication ({family_today}

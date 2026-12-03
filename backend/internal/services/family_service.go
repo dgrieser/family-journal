@@ -262,6 +262,12 @@ func (s *Service) LookupInvite(token string) (*models.FamilyInvite, error) {
 
 // AcceptInvite adds the user to the invite's family.
 func (s *Service) AcceptInvite(userID int64, token string) error {
+	return s.acceptInvite(userID, token, false)
+}
+
+// acceptInvite adds the user to the invite's family; activate also activates the
+// account in the same transaction.
+func (s *Service) acceptInvite(userID int64, token string, activate bool) error {
 	inv, err := s.LookupInvite(token)
 	if err != nil {
 		return err
@@ -273,7 +279,7 @@ func (s *Service) AcceptInvite(userID int64, token string) error {
 	if !inviteMatches(inv, user.Email) {
 		return ErrInviteEmail
 	}
-	if err := s.Families.AcceptInvite(inv.ID, inv.FamilyID, userID, inv.Role, inv.Relationship); err != nil {
+	if err := s.Families.AcceptInvite(inv.ID, inv.FamilyID, userID, inv.Role, inv.Relationship, activate); err != nil {
 		if errors.Is(err, models.ErrDuplicate) {
 			return ErrAlreadyMember
 		}

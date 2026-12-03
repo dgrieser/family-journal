@@ -119,7 +119,16 @@ const PlanForm = ({ plan, categories, members, onClose, onSaved }: { plan: Plan 
             <Input type="date" value={end} onChange={(e) => setEnd(e.target.value)} />
           </Field>
           <Field label={tc('category')}>
-            <Select value={categoryId ?? ''} onChange={(e) => setCategoryId(e.target.value ? Number(e.target.value) : null)}>
+            <Select
+              value={categoryId ?? ''}
+              onChange={(e) => {
+                const id = e.target.value ? Number(e.target.value) : null;
+                setCategoryId(id);
+                // Like new expenses: a category with a default split pre-fills new plans.
+                const shares = categories.find((c) => c.id === id)?.default_shares;
+                if (!plan && shares?.length) setSplit({ mode: 'custom', percent: percentFromShares(shares) });
+              }}
+            >
               <option value="">{t('no_category')}</option>
               {categories.map((c) => (
                 <option key={c.id} value={c.id}>
