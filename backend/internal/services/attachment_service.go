@@ -7,9 +7,12 @@ func (s *Service) CreateAttachment(att *models.Attachment) error {
 }
 
 func (s *Service) GetAttachmentByIDForUser(scope AccessScope, id int64) (*models.Attachment, error) {
-	return s.Attachments.GetAttachmentByID(id, nil)
+	return s.Attachments.GetAttachmentByID(id, scope.FamilyID)
 }
 
 func (s *Service) DeleteAttachmentByID(scope AccessScope, id int64) error {
-	return s.Attachments.DeleteAttachmentByID(id, scope.OwnerFilter())
+	if err := scope.Require(CapJournalWrite); err != nil {
+		return err
+	}
+	return s.Attachments.DeleteAttachmentByID(id, scope.FamilyID, scope.OwnerFilter())
 }

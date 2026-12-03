@@ -14,7 +14,7 @@ import (
 
 var errPostNotFoundOrForbidden = fmt.Errorf("post not found or access denied")
 
-func (r *Repository) SavePostWithRelations(ownerID int64, ownerFilter *int64, post *models.Post, tagNames, personNames []string) (err error) {
+func (r *Repository) SavePostWithRelations(familyID, ownerID int64, ownerFilter *int64, post *models.Post, tagNames, personNames []string) (err error) {
 	tx, err := r.DB.Beginx()
 	if err != nil {
 		return err
@@ -35,9 +35,10 @@ func (r *Repository) SavePostWithRelations(ownerID int64, ownerFilter *int64, po
 
 	if post.ID == 0 {
 		post.UserID = ownerID
-		query := `INSERT INTO posts (user_id, date, text, created_at, updated_at)
-			VALUES (?, ?, ?, NOW(), NOW())`
-		res, execErr := tx.Exec(query, post.UserID, post.Date, post.Text)
+		post.FamilyID = familyID
+		query := `INSERT INTO posts (family_id, user_id, date, text, created_at, updated_at)
+			VALUES (?, ?, ?, ?, NOW(), NOW())`
+		res, execErr := tx.Exec(query, familyID, post.UserID, post.Date, post.Text)
 		if execErr != nil {
 			return execErr
 		}
@@ -48,8 +49,9 @@ func (r *Repository) SavePostWithRelations(ownerID int64, ownerFilter *int64, po
 		post.ID = id
 	} else {
 		post.UserID = ownerID
-		query := `UPDATE posts SET text = ?, date = ?, updated_at = NOW() WHERE id = ?`
-		args := []interface{}{post.Text, post.Date, post.ID}
+		post.FamilyID = familyID
+		query := `UPDATE posts SET text = ?, date = ?, updated_at = NOW() WHERE id = ? AND family_id = ?`
+		args := []interface{}{post.Text, post.Date, post.ID, familyID}
 		if ownerFilter != nil {
 			query += ` AND user_id = ?`
 			args = append(args, *ownerFilter)
@@ -63,13 +65,26 @@ func (r *Repository) SavePostWithRelations(ownerID int64, ownerFilter *int64, po
 			return rowsErr
 		}
 		if rowsAffected == 0 {
-			return errPostNotFoundOrForbidden
+			// MySQL reports 0 rows when nothing changed; check that the row is visible.
+			checkQuery := `SELECT COUNT(*) FROM posts WHERE id = ? AND family_id = ?`
+			checkArgs := []interface{}{post.ID, familyID}
+			if ownerFilter != nil {
+				checkQuery += ` AND user_id = ?`
+				checkArgs = append(checkArgs, *ownerFilter)
+			}
+			var visible int
+			if err := tx.Get(&visible, checkQuery, checkArgs...); err != nil {
+				return err
+			}
+			if visible == 0 {
+				return errPostNotFoundOrForbidden
+			}
 		}
 	}
 
 	var tagModels []models.Hashtag
 	for _, tag := range tagNames {
-		model, execErr := findOrCreateHashtagTx(tx, tag, ownerID)
+		model, execErr := findOrCreateHashtag(tx, familyID, tag, ownerID)
 		if execErr != nil {
 			return execErr
 		}
@@ -78,7 +93,7 @@ func (r *Repository) SavePostWithRelations(ownerID int64, ownerFilter *int64, po
 
 	var personModels []models.Person
 	for _, name := range personNames {
-		model, execErr := findOrCreatePersonTx(tx, ownerID, name)
+		model, execErr := findOrCreatePersonTx(tx, familyID, ownerID, name)
 		if execErr != nil {
 			return execErr
 		}
@@ -94,65 +109,47 @@ func (r *Repository) SavePostWithRelations(ownerID int64, ownerFilter *int64, po
 	return nil
 }
 
-func (r *Repository) CreatePost(post *models.Post) error {
-	query := `INSERT INTO posts (user_id, date, text, created_at, updated_at)
-		VALUES (?, ?, ?, NOW(), NOW())`
-	res, err := r.DB.Exec(query, post.UserID, post.Date, post.Text)
-	if err != nil {
-		return err
-	}
-	id, err := lastInsertID(res)
-	if err != nil {
-		return err
-	}
-	post.ID = id
-	return nil
-}
-
-func (r *Repository) UpdatePost(post *models.Post) error {
-	_, err := r.DB.Exec(`UPDATE posts SET text = ?, date = ?, updated_at = NOW() WHERE id = ? AND user_id = ?`,
-		post.Text, post.Date, post.ID, post.UserID)
-	return err
-}
-
-func (r *Repository) DeletePost(id int64, ownerFilter *int64) error {
-	query := `DELETE FROM posts WHERE id = ?`
-	args := []interface{}{id}
+func (r *Repository) DeletePost(id, familyID int64, ownerFilter *int64) error {
+	query := `DELETE FROM posts WHERE id = ? AND family_id = ?`
+	args := []interface{}{id, familyID}
 	if ownerFilter != nil {
 		query += ` AND user_id = ?`
 		args = append(args, *ownerFilter)
 	}
-	_, err := r.DB.Exec(query, args...)
-	return err
+	res, err := r.DB.Exec(query, args...)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return models.ErrForbidden
+	}
+	return nil
 }
 
-func (r *Repository) GetPost(id int64, ownerFilter *int64) (*models.Post, error) {
+func (r *Repository) GetPost(id, familyID int64) (*models.Post, error) {
 	var post models.Post
-	query := `SELECT p.id, p.user_id, p.date, p.text, p.created_at, p.updated_at, u.email AS author_email FROM posts p JOIN users u ON u.id = p.user_id WHERE p.id = ?`
-	args := []interface{}{id}
-	if ownerFilter != nil {
-		query += ` AND p.user_id = ?`
-		args = append(args, *ownerFilter)
-	}
-	if err := r.DB.Get(&post, query, args...); err != nil {
+	query := `SELECT p.id, p.family_id, p.user_id, p.date, p.text, p.created_at, p.updated_at, u.email AS author_email, u.display_name AS author_name FROM posts p JOIN users u ON u.id = p.user_id WHERE p.id = ? AND p.family_id = ?`
+	if err := r.DB.Get(&post, query, id, familyID); err != nil {
 		return nil, err
 	}
 	post.HydrateUser()
 	return &post, nil
 }
 
-func (r *Repository) ListPosts(ownerFilter *int64, dateFilter services.DateFilter, hashtags, persons []string, search string, limit, offset int) ([]models.Post, error) {
-	return r.listPosts(r.DB, ownerFilter, dateFilter, hashtags, persons, search, limit, offset)
+func (r *Repository) ListPosts(familyID int64, dateFilter services.DateFilter, hashtags, persons []string, search string, limit, offset int) ([]models.Post, error) {
+	return r.listPosts(r.DB, familyID, dateFilter, hashtags, persons, search, limit, offset)
 }
 
-func (r *Repository) ListPostsPaginated(ownerFilter *int64, dateFilter services.DateFilter, hashtags, persons []string, search string, limit, offset int) ([]models.Post, int, error) {
+func (r *Repository) ListPostsPaginated(familyID int64, dateFilter services.DateFilter, hashtags, persons []string, search string, limit, offset int) ([]models.Post, int, error) {
 	tx, err := r.beginReadSnapshotTx()
 	if err != nil {
 		return nil, 0, err
 	}
 	defer tx.Rollback()
 
-	total, err := r.countPosts(tx, ownerFilter, dateFilter, hashtags, persons, search)
+	total, err := r.countPosts(tx, familyID, dateFilter, hashtags, persons, search)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -162,7 +159,7 @@ func (r *Repository) ListPostsPaginated(ownerFilter *int64, dateFilter services.
 		}
 		return []models.Post{}, 0, nil
 	}
-	posts, err := r.listPosts(tx, ownerFilter, dateFilter, hashtags, persons, search, limit, offset)
+	posts, err := r.listPosts(tx, familyID, dateFilter, hashtags, persons, search, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -172,8 +169,8 @@ func (r *Repository) ListPostsPaginated(ownerFilter *int64, dateFilter services.
 	return posts, total, nil
 }
 
-func (r *Repository) CountPosts(ownerFilter *int64, dateFilter services.DateFilter, hashtags, persons []string, search string) (int, error) {
-	return r.countPosts(r.DB, ownerFilter, dateFilter, hashtags, persons, search)
+func (r *Repository) CountPosts(familyID int64, dateFilter services.DateFilter, hashtags, persons []string, search string) (int, error) {
+	return r.countPosts(r.DB, familyID, dateFilter, hashtags, persons, search)
 }
 
 const postJoins = `LEFT JOIN post_hashtags ph ON ph.post_id = p.id
@@ -181,26 +178,26 @@ const postJoins = `LEFT JOIN post_hashtags ph ON ph.post_id = p.id
 		LEFT JOIN mentions m ON m.post_id = p.id
 		LEFT JOIN persons pe ON pe.id = m.person_id`
 
-func buildPostListQuery(ownerFilter *int64, dateFilter services.DateFilter, hashtags, persons []string, search string) (string, []interface{}) {
-	where, args := buildPostWhereClause(ownerFilter, dateFilter, hashtags, persons, search)
-	return `SELECT DISTINCT p.id, p.user_id, p.date, p.text, p.created_at, p.updated_at, u.email AS author_email
+func buildPostListQuery(familyID int64, dateFilter services.DateFilter, hashtags, persons []string, search string) (string, []interface{}) {
+	where, args := buildPostWhereClause(familyID, dateFilter, hashtags, persons, search)
+	return `SELECT DISTINCT p.id, p.family_id, p.user_id, p.date, p.text, p.created_at, p.updated_at, u.email AS author_email, u.display_name AS author_name
 		FROM posts p
 		JOIN users u ON u.id = p.user_id
 		` + postJoins + `
 		` + where, args
 }
 
-func buildPostCountQuery(ownerFilter *int64, dateFilter services.DateFilter, hashtags, persons []string, search string) (string, []interface{}) {
-	where, args := buildPostWhereClause(ownerFilter, dateFilter, hashtags, persons, search)
+func buildPostCountQuery(familyID int64, dateFilter services.DateFilter, hashtags, persons []string, search string) (string, []interface{}) {
+	where, args := buildPostWhereClause(familyID, dateFilter, hashtags, persons, search)
 	return `SELECT COUNT(DISTINCT p.id)
 		FROM posts p
 		` + postJoins + `
 		` + where, args
 }
 
-func buildPostWhereClause(ownerFilter *int64, dateFilter services.DateFilter, hashtags, persons []string, search string) (string, []interface{}) {
-	where := `WHERE 1=1`
-	var args []interface{}
+func buildPostWhereClause(familyID int64, dateFilter services.DateFilter, hashtags, persons []string, search string) (string, []interface{}) {
+	where := `WHERE p.family_id = ?`
+	args := []interface{}{familyID}
 	if dateFilter.Start != nil && dateFilter.End != nil && dateFilter.Start.Equal(*dateFilter.End) {
 		where += ` AND p.date >= ? AND p.date < ?`
 		args = append(args, dateFilter.Start.Format("2006-01-02"), dateFilter.Start.AddDate(0, 0, 1).Format("2006-01-02"))
@@ -213,10 +210,6 @@ func buildPostWhereClause(ownerFilter *int64, dateFilter services.DateFilter, ha
 	} else if dateFilter.End != nil {
 		where += ` AND p.date < ?`
 		args = append(args, dateFilter.End.AddDate(0, 0, 1).Format("2006-01-02"))
-	}
-	if ownerFilter != nil {
-		where += ` AND p.user_id = ?`
-		args = append(args, *ownerFilter)
 	}
 	if len(hashtags) > 0 {
 		placeholders := strings.Repeat("?,", len(hashtags))
@@ -241,8 +234,8 @@ func buildPostWhereClause(ownerFilter *int64, dateFilter services.DateFilter, ha
 	return where, args
 }
 
-func (r *Repository) listPosts(queryer sqlx.Ext, ownerFilter *int64, dateFilter services.DateFilter, hashtags, persons []string, search string, limit, offset int) ([]models.Post, error) {
-	base, args := buildPostListQuery(ownerFilter, dateFilter, hashtags, persons, search)
+func (r *Repository) listPosts(queryer sqlx.Ext, familyID int64, dateFilter services.DateFilter, hashtags, persons []string, search string, limit, offset int) ([]models.Post, error) {
+	base, args := buildPostListQuery(familyID, dateFilter, hashtags, persons, search)
 	base += " ORDER BY p.date DESC, p.created_at DESC LIMIT ? OFFSET ?"
 	args = append(args, limit, offset)
 	var posts []models.Post
@@ -255,8 +248,8 @@ func (r *Repository) listPosts(queryer sqlx.Ext, ownerFilter *int64, dateFilter 
 	return posts, nil
 }
 
-func (r *Repository) countPosts(queryer sqlx.Queryer, ownerFilter *int64, dateFilter services.DateFilter, hashtags, persons []string, search string) (int, error) {
-	query, args := buildPostCountQuery(ownerFilter, dateFilter, hashtags, persons, search)
+func (r *Repository) countPosts(queryer sqlx.Queryer, familyID int64, dateFilter services.DateFilter, hashtags, persons []string, search string) (int, error) {
+	query, args := buildPostCountQuery(familyID, dateFilter, hashtags, persons, search)
 	var total int
 	if err := sqlx.Get(queryer, &total, query, args...); err != nil {
 		return 0, err
@@ -335,7 +328,7 @@ func (r *Repository) ListPersonsForPosts(postIDs []int64) (map[int64][]models.Pe
 	if len(postIDs) == 0 {
 		return results, nil
 	}
-	query, args, err := sqlx.In(`SELECT m.post_id, p.id, p.name, p.description, p.created_by_user_id, p.created_at, p.updated_at
+	query, args, err := sqlx.In(`SELECT m.post_id, p.id, p.family_id, p.is_child, p.name, p.description, p.created_by_user_id, p.created_at, p.updated_at
 		FROM mentions m
 		JOIN persons p ON p.id = m.person_id
 		WHERE m.post_id IN (?)`, postIDs)
@@ -346,6 +339,8 @@ func (r *Repository) ListPersonsForPosts(postIDs []int64) (map[int64][]models.Pe
 	type row struct {
 		PostID      int64     `db:"post_id"`
 		ID          int64     `db:"id"`
+		FamilyID    int64     `db:"family_id"`
+		IsChild     bool      `db:"is_child"`
 		Name        string    `db:"name"`
 		Description *string   `db:"description"`
 		CreatedBy   int64     `db:"created_by_user_id"`
@@ -359,6 +354,8 @@ func (r *Repository) ListPersonsForPosts(postIDs []int64) (map[int64][]models.Pe
 	for _, item := range rows {
 		results[item.PostID] = append(results[item.PostID], models.Person{
 			ID:          item.ID,
+			FamilyID:    item.FamilyID,
+			IsChild:     item.IsChild,
 			Name:        item.Name,
 			Description: item.Description,
 			CreatedBy:   item.CreatedBy,
@@ -374,7 +371,7 @@ func (r *Repository) ListCommentsForPosts(postIDs []int64) (map[int64][]models.C
 	if len(postIDs) == 0 {
 		return results, nil
 	}
-	query, args, err := sqlx.In(`SELECT c.post_id, c.id, c.user_id, c.text, c.created_at, c.updated_at, u.email AS author_email
+	query, args, err := sqlx.In(`SELECT c.post_id, c.id, c.user_id, c.text, c.created_at, c.updated_at, u.email AS author_email, u.display_name AS author_name
 		FROM comments c
 		JOIN users u ON u.id = c.user_id
 		WHERE c.post_id IN (?)
@@ -391,6 +388,7 @@ func (r *Repository) ListCommentsForPosts(postIDs []int64) (map[int64][]models.C
 		CreatedAt   time.Time `db:"created_at"`
 		UpdatedAt   time.Time `db:"updated_at"`
 		AuthorEmail string    `db:"author_email"`
+		AuthorName  *string   `db:"author_name"`
 	}
 	var rows []row
 	if err := r.DB.Select(&rows, query, args...); err != nil {
@@ -405,6 +403,7 @@ func (r *Repository) ListCommentsForPosts(postIDs []int64) (map[int64][]models.C
 			CreatedAt:   item.CreatedAt,
 			UpdatedAt:   item.UpdatedAt,
 			AuthorEmail: item.AuthorEmail,
+			AuthorName:  item.AuthorName,
 		}
 		comment.HydrateUser()
 		results[item.PostID] = append(results[item.PostID], comment)
@@ -448,17 +447,17 @@ func (r *Repository) ListAttachmentsForPosts(postIDs []int64) (map[int64][]model
 	return results, nil
 }
 
-func findOrCreatePersonTx(tx *sqlx.Tx, userID int64, name string) (*models.Person, error) {
+func findOrCreatePersonTx(tx *sqlx.Tx, familyID, userID int64, name string) (*models.Person, error) {
 	var person models.Person
-	if err := tx.Get(&person, `SELECT id, name, description, created_by_user_id, created_at, updated_at
-		FROM persons WHERE created_by_user_id = ? AND name = ?`, userID, name); err == nil {
+	if err := tx.Get(&person, `SELECT id, family_id, is_child, name, description, created_by_user_id, created_at, updated_at
+		FROM persons WHERE family_id = ? AND name = ?`, familyID, name); err == nil {
 		return &person, nil
 	} else if err != sql.ErrNoRows {
 		return nil, err
 	}
-	person = models.Person{Name: name, CreatedBy: userID}
-	res, err := tx.Exec(`INSERT INTO persons (name, description, created_by_user_id, created_at, updated_at)
-		VALUES (?, ?, ?, NOW(), NOW())`, person.Name, person.Description, person.CreatedBy)
+	person = models.Person{FamilyID: familyID, Name: name, CreatedBy: userID}
+	res, err := tx.Exec(`INSERT INTO persons (family_id, name, description, created_by_user_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?, NOW(), NOW())`, familyID, person.Name, person.Description, person.CreatedBy)
 	if err != nil {
 		return nil, err
 	}
@@ -466,7 +465,7 @@ func findOrCreatePersonTx(tx *sqlx.Tx, userID int64, name string) (*models.Perso
 	if err != nil {
 		return nil, err
 	}
-	if err := tx.Get(&person, `SELECT id, name, description, created_by_user_id, created_at, updated_at
+	if err := tx.Get(&person, `SELECT id, family_id, is_child, name, description, created_by_user_id, created_at, updated_at
 		FROM persons WHERE id = ?`, id); err != nil {
 		return nil, err
 	}

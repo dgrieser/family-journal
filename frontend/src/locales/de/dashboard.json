@@ -1,0 +1,23 @@
+{
+  "nav": "Übersicht",
+  "greeting": "Hallo {{name}}",
+  "customize": "Übersicht anpassen",
+  "campaigns": "Terminsuche – als Nächstes",
+  "campaigns_empty": "Gerade nichts fällig.",
+  "due": "fällig",
+  "reachable_now": "jetzt erreichbar",
+  "events": "Nächste Termine",
+  "events_empty": "Keine Termine in den nächsten 7 Tagen.",
+  "confirmations_pending_one": "1 Termin wartet auf deine Bestätigung.",
+  "confirmations_pending_other": "{{count}} Termine warten auf deine Bestätigung.",
+  "timetable": "Stundenplan heute",
+  "timetable_empty": "Heute kein Unterricht eingetragen.",
+  "todos": "Meine Aufgaben",
+  "todos_empty": "Keine offenen Aufgaben.",
+  "handover": "Nächste Übergabe",
+  "open_items_one": "1 Punkt noch offen",
+  "open_items_other": "{{count}} Punkte noch offen",
+  "discussions": "Offene Besprechungen",
+  "journal": "Neueste Einträge",
+  "journal_empty": "Noch keine Einträge."
+}

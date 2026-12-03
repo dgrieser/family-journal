@@ -1,0 +1,43 @@
+{
+  "resourceType": "STUDENT",
+  "resource": {"id": 4711, "shortName": "Lena", "longName": "Muster Lena", "displayName": "Lena Muster"},
+  "start": "2026-11-30T00:00:00+01:00",
+  "end": "2026-12-04T00:00:00+01:00",
+  "regular": true,
+  "timeGrid": [
+    {"unitOfDay": 1, "startTime": 745, "endTime": 830},
+    {"unitOfDay": 2, "startTime": 835, "endTime": 920},
+    {"unitOfDay": 3, "startTime": 940, "endTime": 1025}
+  ],
+  "days": [
+    {"date": "2026-11-30T00:00:00+01:00", "status": "REGULAR", "resource": {"id": 4711}, "lessons": [
+      {"ids": [1], "start": "2026-11-30T07:45:00+01:00", "end": "2026-11-30T08:30:00+01:00", "type": "NORMAL_TEACHING_PERIOD", "status": "REGULAR",
+       "subjects": [{"name": "D", "longName": "Deutsch", "status": "REGULAR"}], "teachers": [{"name": "MUE", "status": "REGULAR"}],
+       "rooms": [{"name": "101", "status": "REGULAR"}], "classes": [{"name": "6c"}], "color": "#f4a460"},
+      {"ids": [2], "start": "2026-11-30T08:35:00+01:00", "end": "2026-11-30T09:20:00+01:00", "type": "NORMAL_TEACHING_PERIOD", "status": "REGULAR",
+       "subjects": [{"name": "M", "longName": "Mathematik"}], "teachers": [{"name": "KRA"}], "rooms": [{"name": "102"}]},
+      {"ids": [3], "start": "2026-11-30T09:40:00+01:00", "end": "2026-11-30T10:25:00+01:00", "type": "NORMAL_TEACHING_PERIOD", "status": "CANCELLED",
+       "subjects": [{"name": "E", "longName": "Englisch"}], "teachers": [{"name": "SMI"}], "rooms": [{"name": "103"}]}
+    ]},
+    {"date": "2026-12-01T00:00:00+01:00", "status": "REGULAR", "resource": {"id": 4711}, "lessons": [
+      {"ids": [4], "start": "2026-12-01T07:45:00+01:00", "end": "2026-12-01T08:30:00+01:00", "type": "NORMAL_TEACHING_PERIOD", "status": "REGULAR",
+       "subjects": [{"name": "SP", "longName": "Sport"}], "teachers": [{"name": "WEB"}], "rooms": [{"name": "Halle"}]},
+      {"ids": [5], "start": "2026-12-01T13:30:00+01:00", "end": "2026-12-01T14:15:00+01:00", "type": "ADDITIONAL_PERIOD", "status": "ADDITIONAL",
+       "subjects": [{"name": "AG", "longName": "Theater-AG"}]}
+    ]},
+    {"date": "2026-12-02T00:00:00+01:00", "status": "REGULAR", "resource": {"id": 4711}, "lessons": [
+      {"ids": [6], "start": "2026-12-02T07:45:00+01:00", "end": "2026-12-02T08:30:00+01:00", "type": "NORMAL_TEACHING_PERIOD", "status": "CHANGED",
+       "subjects": [{"name": "D", "longName": "Deutsch"}], "teachers": [{"name": "LER", "status": "CHANGED", "removed": "MUE"}],
+       "rooms": [{"name": "101"}]}
+    ]},
+    {"date": "2026-12-03T00:00:00+01:00", "status": "REGULAR", "resource": {"id": 4711}, "lessons": [
+      {"ids": [7], "start": "2026-12-03T08:35:00+01:00", "end": "2026-12-03T09:20:00+01:00", "type": "NORMAL_TEACHING_PERIOD", "status": "REGULAR",
+       "subjects": [{"name": "BIO", "longName": "Biologie"}], "teachers": [{"name": "FIS"}], "rooms": [{"name": "Bio1"}]}
+    ]},
+    {"date": "2026-12-04T00:00:00+01:00", "status": "REGULAR", "resource": {"id": 4711}, "lessons": [
+      {"ids": [8], "start": "2026-12-04T09:40:00+01:00", "end": "2026-12-04T10:25:00+01:00", "type": "NORMAL_TEACHING_PERIOD", "status": "REGULAR",
+       "subjects": [{"name": "KU", "longName": "Kunst"}], "teachers": [{"name": "MAL"}], "rooms": [{"name": "Atelier"}]},
+      {"ids": [9], "start": "2026-12-04T00:00:00+01:00", "end": "2026-12-05T00:00:00+01:00", "type": "EVENT", "status": "REGULAR", "name": "Wandertag", "allDay": true}
+    ]}
+  ]
+}

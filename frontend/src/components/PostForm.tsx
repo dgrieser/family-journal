@@ -265,6 +265,7 @@ export const PostForm = ({ onSuccess, onCancel, initialData, embedded }: PostFor
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setSubmitError('');
     setIsSubmitting(true);
     let postSaved = false;

@@ -131,7 +131,7 @@ func (s *smtpSender) SendMulti(to []string, subject, body string) error {
 	return s.send(to, "undisclosed-recipients:;", subject, body)
 }
 
-func (n *noOpSender) Send(_, _, _ string) error              { return nil }
+func (n *noOpSender) Send(_, _, _ string) error               { return nil }
 func (n *noOpSender) SendMulti(_ []string, _, _ string) error { return nil }
 
 // SendRegistrationPending sends a pending-approval notice to a newly registered user.
@@ -170,3 +170,14 @@ func SendNewUserNotification(s Sender, adminEmails []string, newUserEmail string
 	return s.SendMulti(adminEmails, subject, body)
 }
 
+// SendFamilyInvite sends an invitation link to join a family.
+// The call is synchronous; callers are responsible for running it asynchronously.
+func SendFamilyInvite(s Sender, to, familyName, inviter, link string) error {
+	subject := "Invitation to " + sanitizeHeader(familyName) + " on Family Journal"
+	body := "Hello,\r\n\r\n" +
+		inviter + " invites you to join \"" + familyName + "\" on Family Journal.\r\n\r\n" +
+		"Open this link to accept the invitation (valid for 7 days):\r\n\r\n" +
+		"  " + link + "\r\n\r\n" +
+		"Family Journal"
+	return s.Send(to, subject, body)
+}

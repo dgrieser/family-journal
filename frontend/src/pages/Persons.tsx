@@ -1,13 +1,14 @@
 import { useState, useEffect, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import api from '../api';
-import { Users, Plus, Trash2, Edit2, Check } from 'lucide-react';
+import { Users, Plus, Trash2, Edit2, Check, Baby } from 'lucide-react';
 import type { PaginatedResponse, PaginationMeta, Person } from '../types';
 import { extractError } from '../utils/apiError';
 import { getTagColors } from '../utils/tagColors';
 import { ErrorAlert } from '../components/ErrorAlert';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { useAuthStore } from '../store';
+import { reloadChildren } from '../hooks/useChildren';
 
 const PAGE_SIZE = 20;
 
@@ -18,6 +19,9 @@ export const Persons = () => {
   const [pagination, setPagination] = useState<PaginationMeta>({ page: 1, pageSize: PAGE_SIZE, totalItems: 0, totalPages: 0 });
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [isChild, setIsChild] = useState(false);
+  const canWrite = !!user?.capabilities.includes('journal.write');
+  const canEditOthers = user?.member_role === 'owner' || user?.member_role === 'parent';
   const [editingId, setEditingId] = useState<number | null>(null);
   const [page, setPage] = useState(1);
   const [error, setError] = useState<string | null>(null);
@@ -46,16 +50,18 @@ export const Persons = () => {
     e.preventDefault();
     try {
       if (editingId) {
-        await api.put(`/persons/${editingId}`, { name, description });
+        await api.put(`/persons/${editingId}`, { name, description, is_child: isChild });
       } else {
-        await api.post('/persons', { name, description });
+        await api.post('/persons', { name, description, is_child: isChild });
       }
       setName('');
       setDescription('');
+      setIsChild(false);
       setEditingId(null);
       setError(null);
       setPage(1);
       reloadPersons();
+      void reloadChildren();
     } catch (err) {
       setError(extractError(err, t('action_error')));
     }
@@ -65,6 +71,7 @@ export const Persons = () => {
     setEditingId(p.id);
     setName(p.name);
     setDescription(p.description || '');
+    setIsChild(p.is_child);
     setError(null);
   };
 
@@ -79,6 +86,7 @@ export const Persons = () => {
       await api.delete(`/persons/${confirmId}`);
       setError(null);
       reloadPersons();
+      void reloadChildren();
     } catch (err) {
       setError(extractError(err, t('delete_error')));
     }
@@ -124,11 +132,16 @@ export const Persons = () => {
               />
             </div>
           </div>
+          <label className="flex items-center gap-2 text-sm text-stone-700">
+            <input type="checkbox" className="h-4 w-4 accent-violet-600" checked={isChild} onChange={(e) => setIsChild(e.target.checked)} />
+            {t('is_child')}
+            <span className="text-xs text-stone-400">{t('is_child_hint')}</span>
+          </label>
           <div className="flex justify-end gap-2">
             {editingId && (
               <button
                 type="button"
-                onClick={() => { setEditingId(null); setName(''); setDescription(''); }}
+                onClick={() => { setEditingId(null); setName(''); setDescription(''); setIsChild(false); }}
                 className="px-4 py-2 text-sm rounded-md border border-stone-200 text-stone-600 hover:bg-stone-50 transition-colors"
               >
                 {t('cancel')}
@@ -170,6 +183,7 @@ export const Persons = () => {
                     <Users size={11} />
                     {p.name}
                   </span>
+                  {p.is_child && <span className="ml-2 inline-flex items-center gap-1 text-xs text-sky-700 bg-sky-50 border border-sky-200 rounded-full px-2 py-0.5"><Baby size={11} />{t('is_child')}</span>}
                   {p.creator?.email && <div className="sm:hidden text-xs text-stone-400 mt-1">{p.creator.email}</div>}
                   <div className="sm:hidden text-xs text-stone-400 mt-0.5">{new Date(p.created_at).toLocaleDateString(i18n.language, { year: 'numeric', month: 'short', day: 'numeric' })}</div>
                 </td>
@@ -177,7 +191,7 @@ export const Persons = () => {
                 <td className="hidden sm:table-cell px-5 py-3.5 text-sm text-stone-500">{p.creator?.email}</td>
                 <td className="hidden sm:table-cell px-5 py-3.5 text-sm text-stone-500">{new Date(p.created_at).toLocaleDateString(i18n.language, { year: 'numeric', month: 'short', day: 'numeric' })}</td>
                 <td className="px-5 py-3.5 text-right">
-                  {(user?.id === p.created_by_user_id || user?.role === 'admin') && (
+                  {canWrite && (canEditOthers || user?.id === p.created_by_user_id) && (
                     <div className="flex justify-end gap-1">
                       <button
                         onClick={() => handleEdit(p)}

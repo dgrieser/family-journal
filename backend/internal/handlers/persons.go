@@ -1,10 +1,9 @@
 package handlers
 
 import (
-	"errors"
-	"log"
 	"strings"
 
+	"familyjournal/backend/internal/httpx"
 	"familyjournal/backend/internal/middleware"
 	"familyjournal/backend/internal/models"
 	"familyjournal/backend/internal/services"
@@ -18,98 +17,79 @@ type PersonsHandler struct {
 	Store   *session.Store
 }
 
+type personRequest struct {
+	Name        string  `json:"name"`
+	Description *string `json:"description"`
+	IsChild     bool    `json:"is_child"`
+}
+
 func (h *PersonsHandler) List(c *fiber.Ctx) error {
-	userID, role, err := middleware.GetSessionUser(c, h.Store)
-	if err != nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
-	}
 	search := strings.TrimSpace(c.Query("search"))
-	pagination := parsePagination(c)
-	scope := services.NewAccessScope(userID, role)
-	persons, err := h.Service.ListPersons(scope, search, pagination)
+	persons, err := h.Service.ListPersons(middleware.Scope(c), search, c.QueryBool("children"), parsePagination(c))
 	if err != nil {
-		log.Printf("list persons error: %v", err)
-		return fiber.NewError(fiber.StatusInternalServerError, "failed to list persons")
+		return httpx.Error(err, "failed to list persons")
 	}
 	return c.JSON(persons)
 }
 
-func (h *PersonsHandler) Create(c *fiber.Ctx) error {
-	userID, _, err := middleware.GetSessionUser(c, h.Store)
+func (h *PersonsHandler) Get(c *fiber.Ctx) error {
+	id, err := httpx.ID(c, "id")
 	if err != nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
+		return err
 	}
-	var req struct {
-		Name        string  `json:"name"`
-		Description *string `json:"description"`
+	person, err := h.Service.GetPerson(middleware.Scope(c), id)
+	if err != nil {
+		return httpx.Error(err, "failed to load person")
 	}
-	if err := c.BodyParser(&req); err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid payload")
+	return c.JSON(person)
+}
+
+func (h *PersonsHandler) Create(c *fiber.Ctx) error {
+	var req personRequest
+	if err := httpx.Body(c, &req); err != nil {
+		return err
 	}
 	if strings.TrimSpace(req.Name) == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "name is required")
 	}
-	person, err := h.Service.CreatePerson(userID, req.Name, req.Description)
+	person, err := h.Service.CreatePerson(middleware.Scope(c), strings.TrimSpace(req.Name), req.Description, req.IsChild)
 	if err != nil {
-		if errors.Is(err, models.ErrDuplicate) {
-			return fiber.NewError(fiber.StatusConflict, "person already exists")
-		}
-		log.Printf("create person error: %v", err)
-		return fiber.NewError(fiber.StatusInternalServerError, "failed to create person")
+		return httpx.Error(err, "failed to create person")
 	}
 	return c.Status(fiber.StatusCreated).JSON(person)
 }
 
 func (h *PersonsHandler) Update(c *fiber.Ctx) error {
-	userID, role, err := middleware.GetSessionUser(c, h.Store)
+	id, err := httpx.ID(c, "id")
 	if err != nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
+		return err
 	}
-	id, err := c.ParamsInt("id")
-	if err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid id")
-	}
-	var req struct {
-		Name        string  `json:"name"`
-		Description *string `json:"description"`
-	}
-	if err := c.BodyParser(&req); err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid payload")
+	var req personRequest
+	if err := httpx.Body(c, &req); err != nil {
+		return err
 	}
 	if strings.TrimSpace(req.Name) == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "name is required")
 	}
-	person := &models.Person{ID: int64(id), Name: req.Name, Description: req.Description}
-	scope := services.NewAccessScope(userID, role)
+	person := &models.Person{ID: id, Name: strings.TrimSpace(req.Name), Description: req.Description, IsChild: req.IsChild}
+	scope := middleware.Scope(c)
 	if err := h.Service.UpdatePerson(scope, person); err != nil {
-		if errors.Is(err, models.ErrDuplicate) {
-			return fiber.NewError(fiber.StatusConflict, "person already exists")
-		}
-		if errors.Is(err, models.ErrForbidden) {
-			return fiber.NewError(fiber.StatusForbidden, "forbidden")
-		}
-		log.Printf("update person error: %v", err)
-		return fiber.NewError(fiber.StatusInternalServerError, "failed to update person")
+		return httpx.Error(err, "failed to update person")
 	}
-	return c.JSON(person)
+	updated, err := h.Service.GetPerson(scope, id)
+	if err != nil {
+		return httpx.Error(err, "failed to load person")
+	}
+	return c.JSON(updated)
 }
 
 func (h *PersonsHandler) Delete(c *fiber.Ctx) error {
-	userID, role, err := middleware.GetSessionUser(c, h.Store)
+	id, err := httpx.ID(c, "id")
 	if err != nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
+		return err
 	}
-	id, err := c.ParamsInt("id")
-	if err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid id")
-	}
-	scope := services.NewAccessScope(userID, role)
-	if err := h.Service.DeletePerson(scope, int64(id)); err != nil {
-		if errors.Is(err, models.ErrForbidden) {
-			return fiber.NewError(fiber.StatusForbidden, "forbidden")
-		}
-		log.Printf("delete person error: %v", err)
-		return fiber.NewError(fiber.StatusInternalServerError, "failed to delete person")
+	if err := h.Service.DeletePerson(middleware.Scope(c), id); err != nil {
+		return httpx.Error(err, "failed to delete person")
 	}
 	return c.SendStatus(fiber.StatusNoContent)
 }

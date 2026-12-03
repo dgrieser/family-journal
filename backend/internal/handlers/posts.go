@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"familyjournal/backend/internal/httpx"
 	"familyjournal/backend/internal/middleware"
 	"familyjournal/backend/internal/models"
 	"familyjournal/backend/internal/services"
@@ -52,10 +53,7 @@ func normalizePostCollections(post *models.Post) {
 }
 
 func (h *PostsHandler) List(c *fiber.Ctx) error {
-	userID, role, err := middleware.GetSessionUser(c, h.Store)
-	if err != nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
-	}
+	scope := middleware.Scope(c)
 
 	var dateFilter services.DateFilter
 	dateParam := c.Query("date")
@@ -90,7 +88,6 @@ func (h *PostsHandler) List(c *fiber.Ctx) error {
 	persons := splitQueryList(c.Query("persons"))
 	search := c.Query("search")
 	pagination := parsePagination(c)
-	scope := services.NewAccessScope(userID, role)
 	posts, err := h.Service.ListPosts(scope, dateFilter, tags, persons, search, pagination)
 	if err != nil {
 		log.Printf("list posts error: %v", err)
@@ -115,10 +112,7 @@ func splitQueryList(value string) []string {
 }
 
 func (h *PostsHandler) Create(c *fiber.Ctx) error {
-	userID, role, err := middleware.GetSessionUser(c, h.Store)
-	if err != nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
-	}
+	scope := middleware.Scope(c)
 	var req postRequest
 	if err := c.BodyParser(&req); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid payload")
@@ -131,24 +125,19 @@ func (h *PostsHandler) Create(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
 	post := &models.Post{
-		UserID: userID,
+		UserID: scope.UserID,
 		Date:   date,
 		Text:   req.Text,
 	}
-	scope := services.NewAccessScope(userID, role)
 	if err := h.Service.CreateOrUpdatePost(scope, post); err != nil {
-		log.Printf("create post error: %v", err)
-		return fiber.NewError(fiber.StatusInternalServerError, "failed to save post")
+		return httpx.Error(err, "failed to save post")
 	}
 	normalizePostCollections(post)
 	return c.Status(fiber.StatusCreated).JSON(post)
 }
 
 func (h *PostsHandler) Update(c *fiber.Ctx) error {
-	userID, role, err := middleware.GetSessionUser(c, h.Store)
-	if err != nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
-	}
+	scope := middleware.Scope(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid id")
@@ -166,29 +155,23 @@ func (h *PostsHandler) Update(c *fiber.Ctx) error {
 	}
 	post := &models.Post{
 		ID:     int64(id),
-		UserID: userID,
+		UserID: scope.UserID,
 		Date:   date,
 		Text:   req.Text,
 	}
-	scope := services.NewAccessScope(userID, role)
 	if err := h.Service.CreateOrUpdatePost(scope, post); err != nil {
-		log.Printf("update post error: %v", err)
-		return fiber.NewError(fiber.StatusInternalServerError, "failed to update post")
+		return httpx.Error(err, "failed to update post")
 	}
 	normalizePostCollections(post)
 	return c.JSON(post)
 }
 
 func (h *PostsHandler) Get(c *fiber.Ctx) error {
-	userID, role, err := middleware.GetSessionUser(c, h.Store)
-	if err != nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
-	}
+	scope := middleware.Scope(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid id")
 	}
-	scope := services.NewAccessScope(userID, role)
 	post, err := h.Service.GetPost(scope, int64(id))
 	if err != nil {
 		return fiber.NewError(fiber.StatusNotFound, "not found")
@@ -198,26 +181,24 @@ func (h *PostsHandler) Get(c *fiber.Ctx) error {
 }
 
 func (h *PostsHandler) Delete(c *fiber.Ctx) error {
-	userID, role, err := middleware.GetSessionUser(c, h.Store)
-	if err != nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
-	}
+	scope := middleware.Scope(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid id")
 	}
-	scope := services.NewAccessScope(userID, role)
 	post, err := h.Service.GetPost(scope, int64(id))
 	if err != nil {
 		return fiber.NewError(fiber.StatusNotFound, "not found")
+	}
+	if !h.Service.CanModifyPost(scope, post) {
+		return fiber.NewError(fiber.StatusForbidden, "forbidden")
 	}
 	if err := h.deleteAttachmentFiles(post.Attachments); err != nil {
 		log.Printf("delete post attachments error: %v", err)
 		return fiber.NewError(fiber.StatusInternalServerError, "failed to delete attachments")
 	}
 	if err := h.Service.DeletePost(scope, int64(id)); err != nil {
-		log.Printf("delete post error: %v", err)
-		return fiber.NewError(fiber.StatusInternalServerError, "failed to delete post")
+		return httpx.Error(err, "failed to delete post")
 	}
 	return c.SendStatus(fiber.StatusNoContent)
 }
@@ -237,15 +218,11 @@ func (h *PostsHandler) deleteAttachmentFiles(attachments []models.Attachment) er
 }
 
 func (h *PostsHandler) AddComment(c *fiber.Ctx) error {
-	userID, role, err := middleware.GetSessionUser(c, h.Store)
-	if err != nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
-	}
+	scope := middleware.Scope(c)
 	postID, err := c.ParamsInt("id")
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid id")
 	}
-	scope := services.NewAccessScope(userID, role)
 	if _, err := h.Service.GetPost(scope, int64(postID)); err != nil {
 		return fiber.NewError(fiber.StatusNotFound, "post not found")
 	}
@@ -258,19 +235,15 @@ func (h *PostsHandler) AddComment(c *fiber.Ctx) error {
 	if strings.TrimSpace(req.Text) == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "text is required")
 	}
-	comment := &models.Comment{PostID: int64(postID), UserID: userID, Text: req.Text}
-	if err := h.Service.AddComment(comment); err != nil {
-		log.Printf("add comment error: %v", err)
-		return fiber.NewError(fiber.StatusInternalServerError, "failed to add comment")
+	comment := &models.Comment{PostID: int64(postID), UserID: scope.UserID, Text: req.Text}
+	if err := h.Service.AddComment(scope, comment); err != nil {
+		return httpx.Error(err, "failed to add comment")
 	}
 	return c.Status(fiber.StatusCreated).JSON(comment)
 }
 
 func (h *PostsHandler) UpdateComment(c *fiber.Ctx) error {
-	userID, role, err := middleware.GetSessionUser(c, h.Store)
-	if err != nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
-	}
+	scope := middleware.Scope(c)
 	commentID, err := c.ParamsInt("id")
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid id")
@@ -284,45 +257,37 @@ func (h *PostsHandler) UpdateComment(c *fiber.Ctx) error {
 	if strings.TrimSpace(req.Text) == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "text is required")
 	}
-	comment := &models.Comment{ID: int64(commentID), UserID: userID, Text: req.Text}
-	scope := services.NewAccessScope(userID, role)
+	comment := &models.Comment{ID: int64(commentID), UserID: scope.UserID, Text: req.Text}
 	if err := h.Service.UpdateComment(scope, comment); err != nil {
-		log.Printf("update comment error: %v", err)
-		return fiber.NewError(fiber.StatusInternalServerError, "failed to update comment")
+		return httpx.Error(err, "failed to update comment")
 	}
 	return c.JSON(comment)
 }
 
 func (h *PostsHandler) DeleteComment(c *fiber.Ctx) error {
-	userID, role, err := middleware.GetSessionUser(c, h.Store)
-	if err != nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
-	}
+	scope := middleware.Scope(c)
 	commentID, err := c.ParamsInt("id")
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid id")
 	}
-	scope := services.NewAccessScope(userID, role)
 	if err := h.Service.DeleteComment(scope, int64(commentID)); err != nil {
-		log.Printf("delete comment error: %v", err)
-		return fiber.NewError(fiber.StatusInternalServerError, "failed to delete comment")
+		return httpx.Error(err, "failed to delete comment")
 	}
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
-
 func (h *PostsHandler) UploadAttachment(c *fiber.Ctx) error {
-	userID, role, err := middleware.GetSessionUser(c, h.Store)
-	if err != nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
-	}
+	scope := middleware.Scope(c)
 	postID, err := c.ParamsInt("id")
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid id")
 	}
-	scope := services.NewAccessScope(userID, role)
-	if _, err := h.Service.GetPost(scope, int64(postID)); err != nil {
+	post, err := h.Service.GetPost(scope, int64(postID))
+	if err != nil {
 		return fiber.NewError(fiber.StatusNotFound, "post not found")
+	}
+	if !h.Service.CanModifyPost(scope, post) {
+		return fiber.NewError(fiber.StatusForbidden, "forbidden")
 	}
 	form, err := c.MultipartForm()
 	if err != nil {
@@ -352,11 +317,13 @@ func (h *PostsHandler) UploadAttachment(c *fiber.Ctx) error {
 		if err := c.SaveFile(file, path); err != nil {
 			return fiber.NewError(fiber.StatusInternalServerError, "save failed")
 		}
+		uploader := scope.UserID
 		attachment := models.Attachment{
-			PostID:   int64(postID),
-			FileName: fileName,
-			FileType: contentType,
-			FileSize: file.Size,
+			PostID:           int64(postID),
+			UploadedByUserID: &uploader,
+			FileName:         fileName,
+			FileType:         contentType,
+			FileSize:         file.Size,
 		}
 		if err := h.Service.CreateAttachment(&attachment); err != nil {
 			if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
@@ -371,20 +338,17 @@ func (h *PostsHandler) UploadAttachment(c *fiber.Ctx) error {
 }
 
 func (h *PostsHandler) DeleteAttachment(c *fiber.Ctx) error {
-	userID, role, err := middleware.GetSessionUser(c, h.Store)
-	if err != nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
-	}
+	scope := middleware.Scope(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid id")
 	}
-	scope := services.NewAccessScope(userID, role)
 	attachment, err := h.Service.GetAttachmentByIDForUser(scope, int64(id))
 	if err != nil {
 		return fiber.NewError(fiber.StatusNotFound, "not found")
 	}
-	if _, err := h.Service.GetPost(scope, attachment.PostID); err != nil {
+	parent, err := h.Service.GetPost(scope, attachment.PostID)
+	if err != nil || !h.Service.CanModifyPost(scope, parent) {
 		return fiber.NewError(fiber.StatusForbidden, "forbidden")
 	}
 	if err := h.deleteAttachmentFiles([]models.Attachment{*attachment}); err != nil {
@@ -392,22 +356,17 @@ func (h *PostsHandler) DeleteAttachment(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "failed to delete file")
 	}
 	if err := h.Service.DeleteAttachmentByID(scope, int64(id)); err != nil {
-		log.Printf("delete attachment db error: %v", err)
-		return fiber.NewError(fiber.StatusInternalServerError, "failed to delete attachment")
+		return httpx.Error(err, "failed to delete attachment")
 	}
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
 func (h *PostsHandler) DownloadAttachmentByID(c *fiber.Ctx) error {
-	userID, role, err := middleware.GetSessionUser(c, h.Store)
-	if err != nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
-	}
+	scope := middleware.Scope(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid id")
 	}
-	scope := services.NewAccessScope(userID, role)
 	attachment, err := h.Service.GetAttachmentByIDForUser(scope, int64(id))
 	if err != nil {
 		return fiber.NewError(fiber.StatusNotFound, "not found")

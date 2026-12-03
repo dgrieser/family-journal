@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { useNavigate, Link, useLocation } from 'react-router-dom';
+import { useNavigate, Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import axios from 'axios';
 import api from '../api';
@@ -13,7 +13,10 @@ export const Login = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { t } = useTranslation();
-  const setUser = useAuthStore((state) => state.setUser);
+  const refresh = useAuthStore((state) => state.refresh);
+  const [params] = useSearchParams();
+  const next = params.get('next') || '';
+  const target = next.startsWith('/') && !next.startsWith('//') ? next : '/';
   const showRegistrationSuccess = Boolean(
     (location.state as { registrationSuccess?: boolean } | null)?.registrationSuccess
   );
@@ -21,9 +24,9 @@ export const Login = () => {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      const response = await api.post(API_ROUTES.AUTH_LOGIN, { email, password });
-      setUser(response.data);
-      navigate('/');
+      await api.post(API_ROUTES.AUTH_LOGIN, { email, password });
+      await refresh();
+      navigate(target);
     } catch (err: unknown) {
       if (axios.isAxiosError(err)) {
         setError(err.response?.data?.error || 'Login failed');
