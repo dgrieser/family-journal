@@ -374,3 +374,18 @@ func TestLongerSeriesLengthensRenamedOccurrence(t *testing.T) {
 		t.Fatalf("rename lost: %q", list[1].Title)
 	}
 }
+
+// A series with an unsupported rule is skipped instead of becoming a single event.
+func TestImportSkipsUnsupportedRRule(t *testing.T) {
+	ics := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\n" +
+		"BEGIN:VEVENT\r\nUID:a@example.com\r\nDTSTAMP:20261101T000000Z\r\nDTSTART:20261203T080000Z\r\nDTEND:20261203T090000Z\r\nRRULE:FREQ=HOURLY\r\nSUMMARY:A\r\nEND:VEVENT\r\n" +
+		"BEGIN:VEVENT\r\nUID:b@example.com\r\nDTSTAMP:20261101T000000Z\r\nDTSTART:20261203T080000Z\r\nDTEND:20261203T090000Z\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\nSUMMARY:B\r\nEND:VEVENT\r\n" +
+		"END:VCALENDAR\r\n"
+	events, skipped, err := parseICS([]byte(ics), time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].UID != "b@example.com" || events[0].Data.RRule == nil || skipped != 1 {
+		t.Fatalf("got %+v, %d skipped", events, skipped)
+	}
+}

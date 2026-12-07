@@ -452,11 +452,13 @@ func readEventData(cb *ics.ComponentBase, loc *time.Location) (*eventData, error
 				d.RRuleTZ = &name
 			}
 		}
-		if norm, err := normalizeRRule(rr, start, ruleLoc); err == nil {
-			d.RRule = &norm
-		} else {
-			d.RRuleTZ = nil
+		// An unsupported rule skips the event: importing only its first occurrence would
+		// silently turn the series into a single event.
+		norm, err := normalizeRRule(rr, start, ruleLoc)
+		if err != nil {
+			return nil, err
 		}
+		d.RRule = &norm
 	}
 	return d, nil
 }

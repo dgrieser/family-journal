@@ -72,25 +72,9 @@ func New(cfg config.Config, service *services.Service, store *session.Store, dep
 	}))
 	if cfg.RateLimitMax > 0 {
 		app.Use(limiter.New(limiter.Config{
-			Max:        cfg.RateLimitMax,
-			Expiration: time.Duration(cfg.RateLimitTTL) * time.Second,
-			KeyGenerator: func(c *fiber.Ctx) string {
-				forwardedFor := c.Get(fiber.HeaderXForwardedFor)
-				if forwardedFor != "" {
-					parts := strings.Split(forwardedFor, ",")
-					if len(parts) > 0 {
-						clientIP := strings.TrimSpace(parts[0])
-						if clientIP != "" {
-							return clientIP
-						}
-					}
-				}
-				realIP := strings.TrimSpace(c.Get("X-Real-IP"))
-				if realIP != "" {
-					return realIP
-				}
-				return c.IP()
-			},
+			Max:          cfg.RateLimitMax,
+			Expiration:   time.Duration(cfg.RateLimitTTL) * time.Second,
+			KeyGenerator: clientKey,
 		}))
 	}
 	app.Use(csrf.New(csrf.Config{
@@ -163,11 +147,41 @@ func New(cfg config.Config, service *services.Service, store *session.Store, dep
 
 	if deps != nil {
 		deps.API = platform.NewRouter(api, auth)
-		deps.Public = platform.NewRouter(api.Group("/public"))
+		// Public routes (share links, calendar feeds) are reachable with a token only, so
+		// they get a stricter limit of their own, per client like the global limit.
+		publicMax := 60
+		if cfg.RateLimitMax > 0 {
+			publicMax = min(publicMax, cfg.RateLimitMax)
+		}
+		deps.Public = platform.NewRouter(api.Group("/public"), limiter.New(limiter.Config{
+			Max:          publicMax,
+			Expiration:   time.Minute,
+			KeyGenerator: clientKey,
+		}))
 		registerFeatures(deps)
 	}
 
 	return app
+}
+
+// clientKey identifies the client for rate limits: the first X-Forwarded-For address,
+// X-Real-IP, or the connection address.
+func clientKey(c *fiber.Ctx) string {
+	forwardedFor := c.Get(fiber.HeaderXForwardedFor)
+	if forwardedFor != "" {
+		parts := strings.Split(forwardedFor, ",")
+		if len(parts) > 0 {
+			clientIP := strings.TrimSpace(parts[0])
+			if clientIP != "" {
+				return clientIP
+			}
+		}
+	}
+	realIP := strings.TrimSpace(c.Get("X-Real-IP"))
+	if realIP != "" {
+		return realIP
+	}
+	return c.IP()
 }
 
 // registerFeatures adds every feature module. Each module owns its routes and jobs.

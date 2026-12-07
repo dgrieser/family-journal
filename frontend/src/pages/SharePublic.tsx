@@ -15,17 +15,28 @@ interface ShareResponse {
 export const SharePublic = () => {
   const { token = '' } = useParams();
   const { t } = useTranslation();
-  const [res, setRes] = useState<ShareResponse | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  const load = useCallback(() => {
-    api
-      .get<ShareResponse>(`/public/share/${token}`)
-      .then((r) => setRes(r.data))
-      .catch(() => setFailed(true));
-  }, [token]);
-
-  useEffect(() => load(), [load]);
+  // The result belongs to one token; a revoked or expired link (any non-transient error,
+  // like useAsync) hides the shown data, a transient error keeps it.
+  const [result, setResult] = useState<{ token: string; data: ShareResponse | null } | null>(null);
+  const [version, setVersion] = useState(0);
+  const load = useCallback(() => setVersion((v) => v + 1), []);
+  useEffect(() => {
+    const controller = new AbortController();
+    api.get<ShareResponse>(`/public/share/${token}`, { signal: controller.signal }).then(
+      ({ data }) => {
+        if (!controller.signal.aborted) setResult({ token, data });
+      },
+      (err: unknown) => {
+        if (controller.signal.aborted) return;
+        const status = (err as { response?: { status?: number } } | null)?.response?.status;
+        const transient = status == null || status === 408 || status === 429 || status >= 500;
+        setResult((r) => (transient && r?.token === token && r.data ? r : { token, data: null }));
+      },
+    );
+    return () => controller.abort();
+  }, [token, version]);
+  const res = result?.token === token ? result.data : null;
+  const failed = result?.token === token && result.data === null;
 
   const View = res ? shareViews[res.target_type] : undefined;
   return (

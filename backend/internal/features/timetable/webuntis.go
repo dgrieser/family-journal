@@ -263,12 +263,27 @@ func icsTime(p *ics.IANAProperty, loc *time.Location) (time.Time, bool) {
 	if len(v) == 8 {
 		return time.Time{}, false
 	}
-	if tz, ok := p.ICalParameters["TZID"]; ok && len(tz) == 1 {
-		if l, err := time.LoadLocation(tz[0]); err == nil {
-			if t, err := time.ParseInLocation("20060102T150405", v, l); err == nil {
-				return t.In(loc), true
+	// A TZID that cannot be resolved skips the lesson instead of reading it in loc.
+	for key, values := range p.ICalParameters {
+		if !strings.EqualFold(key, "TZID") {
+			continue
+		}
+		if len(values) != 1 {
+			return time.Time{}, false
+		}
+		name := strings.Trim(values[0], `"`)
+		if name == "" || name == "Local" {
+			return time.Time{}, false
+		}
+		zone, err := time.LoadLocation(name)
+		if err != nil {
+			zone = ics.WindowsTimezoneToIANA(name)
+			if zone == nil {
+				return time.Time{}, false
 			}
 		}
+		t, err := time.ParseInLocation("20060102T150405", v, zone)
+		return t.In(loc), err == nil
 	}
 	if strings.HasSuffix(v, "Z") {
 		if t, err := time.Parse("20060102T150405Z", v); err == nil {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	ics "github.com/arran4/golang-ical"
 	"os"
 	"strings"
 	"testing"
@@ -345,5 +346,19 @@ func TestBuildPatternKeepsVariants(t *testing.T) {
 		if got[k] != room {
 			t.Fatalf("%s: room %q, want %q (all: %v)", k, got[k], room, got)
 		}
+	}
+}
+
+// An unknown TZID skips the lesson; a Windows zone name is resolved.
+func TestICSTimeZones(t *testing.T) {
+	prop := func(tz string) *ics.IANAProperty {
+		return &ics.IANAProperty{BaseProperty: ics.BaseProperty{Value: "20261203T080000", ICalParameters: map[string][]string{"TZID": {tz}}}}
+	}
+	if _, ok := icsTime(prop("Customized Time Zone"), berlin); ok {
+		t.Fatal("unknown TZID was read")
+	}
+	got, ok := icsTime(prop("GMT Standard Time"), berlin)
+	if !ok || got.Hour() != 9 {
+		t.Fatalf("Windows zone: %v %v", got, ok)
 	}
 }
