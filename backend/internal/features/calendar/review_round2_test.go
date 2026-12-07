@@ -403,3 +403,41 @@ func TestImportSkipsRDate(t *testing.T) {
 		t.Fatalf("got %+v, %d skipped", events, skipped)
 	}
 }
+
+// storeExternal keeps a newer version stored by a concurrent refresh and refuses to
+// store when the owner left during the download.
+func TestStoreExternalChecksETagAndOwner(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/calendar")
+		w.Header().Set("ETag", `"v1"`)
+		fmt.Fprint(w, "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\nBEGIN:VEVENT\r\nUID:a@example.com\r\nDTSTAMP:20261101T000000Z\r\nDTSTART:20261203T080000Z\r\nDTEND:20261203T090000Z\r\nSUMMARY:A\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+	}))
+	defer srv.Close()
+	e := newEnv(t)
+	f := e.family("")
+	owner := e.member(f, models.MemberParent)
+	e.svc.Fetch = srv.Client()
+	e.svc.CheckURL = func(raw string) (string, error) { return raw, nil }
+	cal, err := e.svc.CreateExternal(context.Background(), owner, ExternalInput{Name: "Privat", URL: srv.URL + "/cal.ics"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\nBEGIN:VEVENT\r\nUID:old@example.com\r\nDTSTAMP:20261101T000000Z\r\nDTSTART:20261203T080000Z\r\nDTEND:20261203T090000Z\r\nSUMMARY:Alt\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+	stale, v0 := `"v0"`, `"v0b"`
+	// A download that started from v0 must not replace the stored v1.
+	if err := e.svc.storeExternal(cal.ID, f.ID, owner.UserID, nil, "family", []byte(old), time.UTC, &stale, &v0); err != nil {
+		t.Fatal(err)
+	}
+	var titles []string
+	if err := e.db.Select(&titles, `SELECT title FROM events WHERE external_calendar_id = ?`, cal.ID); err != nil || len(titles) != 1 || titles[0] != "A" {
+		t.Fatalf("stale version stored: %v %v", titles, err)
+	}
+	// The owner left during the download: nothing is stored.
+	if _, err := e.db.Exec(`DELETE FROM family_members WHERE user_id = ?`, owner.UserID); err != nil {
+		t.Fatal(err)
+	}
+	v1, v2 := `"v1"`, `"v2"`
+	if err := e.svc.storeExternal(cal.ID, f.ID, owner.UserID, nil, "family", []byte(old), time.UTC, &v1, &v2); !errors.Is(err, errOwnerNotMember) {
+		t.Fatalf("owner left: %v", err)
+	}
+}

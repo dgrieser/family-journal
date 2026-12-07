@@ -142,10 +142,17 @@ export const Layout = () => {
   const handleLogout = async () => {
     try {
       await api.post(API_ROUTES.AUTH_LOGOUT);
-    } finally {
-      setUser(null);
-      navigate(APP_ROUTES.AUTH_LOGIN);
+    } catch (err) {
+      // 401: the session has already ended. Any other failure keeps the session valid,
+      // so the user stays logged in and can try again.
+      const status = (err as { response?: { status?: number } } | null)?.response?.status;
+      if (status !== 401) {
+        window.alert(i18n.t('logout_failed'));
+        return;
+      }
     }
+    setUser(null);
+    navigate(APP_ROUTES.AUTH_LOGIN);
   };
 
   const toggleLanguage = async () => {

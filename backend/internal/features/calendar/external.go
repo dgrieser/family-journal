@@ -351,7 +351,7 @@ func (s *Service) syncExternal(ctx context.Context, id int64) error {
 		if lerr != nil {
 			loc = time.UTC
 		}
-		err = s.storeExternal(cal.ID, cal.FamilyID, cal.UserID, cal.Color, cal.Visibility, data, loc)
+		err = s.storeExternal(cal.ID, cal.FamilyID, cal.UserID, cal.Color, cal.Visibility, data, loc, cal.ETag, etag)
 	}
 	if err != nil {
 		// url.Error contains the calendar URL (often with a secret token); keep only the cause.
@@ -364,10 +364,12 @@ func (s *Service) syncExternal(ctx context.Context, id int64) error {
 		_, _ = s.DB.Exec(`UPDATE external_calendars SET last_error = ?, last_sync_at = UTC_TIMESTAMP() WHERE id = ?`, msg, id)
 		return cause // without the URL, so logs never contain calendar tokens
 	}
-	if notModified {
-		etag = cal.ETag
+	if !notModified {
+		return nil // storeExternal stored the new ETag with the events.
 	}
-	_, err = s.DB.Exec(`UPDATE external_calendars SET last_error = NULL, etag = ?, last_sync_at = UTC_TIMESTAMP() WHERE id = ?`, etag, id)
+	// Only if no other refresh stored a newer version in the meantime.
+	_, err = s.DB.ExecContext(ctx, `UPDATE external_calendars SET last_error = NULL, last_sync_at = UTC_TIMESTAMP()
+		WHERE id = ? AND BINARY etag <=> BINARY ?`, id, cal.ETag)
 	return err
 }
 
@@ -422,14 +424,36 @@ func (s *Service) download(ctx context.Context, rawURL string, etag *string) ([]
 	return data, newTag, false, nil
 }
 
-// storeExternal replaces the events of a calendar with the parsed file content. Events
-// keep their IDs when their UID stays the same.
-func (s *Service) storeExternal(calID, familyID, owner int64, color *string, visibility string, data []byte, loc *time.Location) error {
+// storeExternal replaces the events of a calendar with the parsed file content and
+// stores the new ETag. Events keep their IDs when their UID stays the same. With the
+// calendar row locked it stores only if the ETag is still the one the download started
+// from (a concurrent refresh may have stored a newer version) and the owner is still
+// an active member (they may have left during the download).
+func (s *Service) storeExternal(calID, familyID, owner int64, color *string, visibility string, data []byte, loc *time.Location, previousTag, newTag *string) error {
 	events, _, err := parseICS(data, loc)
 	if err != nil {
 		return err
 	}
 	return s.inTx(func(tx *sqlx.Tx) error {
+		var current bool
+		if err := tx.Get(&current, `SELECT BINARY etag <=> BINARY ? FROM external_calendars WHERE id = ? FOR UPDATE`, previousTag, calID); err != nil {
+			return err
+		}
+		if !current {
+			return nil // Another refresh already replaced this version.
+		}
+		var member int
+		if err := tx.Get(&member, `SELECT 1 FROM family_members fm
+			JOIN users u ON u.id = fm.user_id AND u.active = TRUE
+			WHERE fm.family_id = ? AND fm.user_id = ? FOR SHARE`, familyID, owner); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return errOwnerNotMember
+			}
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE external_calendars SET etag = ?, last_error = NULL, last_sync_at = UTC_TIMESTAMP() WHERE id = ?`, newTag, calID); err != nil {
+			return err
+		}
 		var existing []struct {
 			ID  int64  `db:"id"`
 			Ref string `db:"source_ref"`

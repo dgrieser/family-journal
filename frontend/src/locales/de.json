@@ -5,6 +5,7 @@
   "email": "E-Mail",
   "password": "Passwort",
   "logout": "Abmelden",
+  "logout_failed": "Abmeldung fehlgeschlagen. Bitte erneut versuchen.",
   "timeline": "Tagebuch",
   "persons": "Personen",
   "admin": "Admin",

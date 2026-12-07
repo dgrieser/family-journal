@@ -22,7 +22,18 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     const version = identityVersion;
     try {
       const res = await api.get<{ items: Notification[]; unread: number }>('/notifications', { params: { limit: 50 } });
-      if (version === identityVersion) set({ items: res.data.items, unread: res.data.unread });
+      if (version !== identityVersion) return;
+      const { items, unread } = res.data;
+      // Unread notifications older than the newest 50 are loaded as well, so every
+      // counted notification can be reached.
+      if (items.filter((item) => !item.read_at).length < Math.min(unread, 50)) {
+        const older = await api.get<{ items: Notification[]; unread: number }>('/notifications', { params: { limit: 50, unread: true } });
+        if (version !== identityVersion) return;
+        const visible = new Set(items.map((item) => item.id));
+        set({ items: [...items, ...older.data.items.filter((item) => !visible.has(item.id))], unread: older.data.unread });
+      } else {
+        set({ items, unread });
+      }
     } catch {
       /* keep old state */
     }
@@ -39,18 +50,30 @@ useAuthStore.subscribe(({ user }, previous) => {
   useNotificationStore.setState({ items: [], unread: 0 });
 });
 
+// One shared poller for all mounted counters (desktop and mobile navigation).
+let pollUsers = 0;
+let stopPolling: (() => void) | undefined;
+
 /** Unread count, refreshed every 60 seconds and when the window gets focus. */
 export const useNotificationCount = () => {
-  const { unread, load } = useNotificationStore();
+  const unread = useNotificationStore((s) => s.unread);
   useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => void load(), 60_000);
-    const onFocus = () => void load();
-    window.addEventListener('focus', onFocus);
+    if (pollUsers++ === 0) {
+      const refresh = () => void useNotificationStore.getState().load();
+      refresh();
+      const timer = window.setInterval(refresh, 60_000);
+      window.addEventListener('focus', refresh);
+      stopPolling = () => {
+        window.clearInterval(timer);
+        window.removeEventListener('focus', refresh);
+      };
+    }
     return () => {
-      window.clearInterval(timer);
-      window.removeEventListener('focus', onFocus);
+      if (--pollUsers === 0) {
+        stopPolling?.();
+        stopPolling = undefined;
+      }
     };
-  }, [load]);
+  }, []);
   return unread;
 };

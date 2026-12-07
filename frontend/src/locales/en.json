@@ -5,6 +5,7 @@
   "email": "Email",
   "password": "Password",
   "logout": "Logout",
+  "logout_failed": "Logout failed. Please try again.",
   "timeline": "Journal",
   "persons": "Persons",
   "admin": "Admin",
