@@ -147,7 +147,8 @@ const UserDashboard = ({ storageKey }: { storageKey: string }) => {
   const d = data.data;
   const events = asArray<EventOccurrence>(d?.events, 'items').slice(0, 8);
   const confirmations = asArray<Confirmation>(d?.confirmations, 'items');
-  const queue = asArray<QueueItem>(d?.queue, 'items').slice(0, 6);
+  const fullQueue = asArray<QueueItem>(d?.queue, 'items');
+  const queue = fullQueue.slice(0, 6);
   const timetable = asArray<TodayTimetable>(d?.timetable);
   const lists = (d?.lists as ListsSummary | null) ?? null;
   const handover = ((d?.handover as { handover?: NextHandover | null } | null)?.handover) ?? null;
@@ -157,7 +158,7 @@ const UserDashboard = ({ storageKey }: { storageKey: string }) => {
 
   const tiles: Record<TileId, ReactNode> = {
     campaigns: d?.queue != null && (
-      <Tile title={t('campaigns')} icon={<Phone size={16} />} to="/campaigns" count={queue.filter((q) => q.due || q.reachable_now).length}>
+      <Tile title={t('campaigns')} icon={<Phone size={16} />} to="/campaigns" count={fullQueue.filter((q) => q.due || q.reachable_now).length}>
         {queue.length === 0 ? (
           <Empty>{t('campaigns_empty')}</Empty>
         ) : (

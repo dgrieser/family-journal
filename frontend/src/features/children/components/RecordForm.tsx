@@ -98,8 +98,10 @@ export const RecordForm = ({ childId, type, record, onClose, onSaved }: Props) =
                   ...d,
                   name: type === 'therapy' ? d.name : c.name,
                   provider: type === 'therapy' ? c.name : d.provider,
-                  phone: primaryPhone(c) || d.phone,
-                  specialty: c.specialty || d.specialty,
+                  // Keep typed values only when the same contact is picked again; a
+                  // different contact never inherits the previous contact's details.
+                  phone: primaryPhone(c) || (c.id === contactId ? d.phone : ''),
+                  specialty: c.specialty || (c.id === contactId ? d.specialty : ''),
                 }));
               }}
             />

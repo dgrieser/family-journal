@@ -17,6 +17,7 @@
   "text_hint": "Deine ursprüngliche Notiz bleibt immer erhalten.",
   "voice_start": "Diktieren",
   "voice_stop": "Diktat beenden",
+  "voice_consent": "Ihr Browser kann diese Vorfallsaufnahme zur Spracherkennung an seinen Anbieter senden. Für dieses Diktat erlauben?",
   "cat_handover": "Übergabe",
   "cat_communication": "Kommunikation",
   "cat_agreement": "Absprache",

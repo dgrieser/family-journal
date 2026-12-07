@@ -17,6 +17,7 @@
   "text_hint": "Your original note is always kept.",
   "voice_start": "Dictate",
   "voice_stop": "Stop dictation",
+  "voice_consent": "Your browser may send this incident recording to its speech recognition provider. Allow this for this dictation?",
   "cat_handover": "Handover",
   "cat_communication": "Communication",
   "cat_agreement": "Agreement",

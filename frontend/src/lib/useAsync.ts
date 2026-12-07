@@ -35,7 +35,11 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]) {
       },
       (err: unknown) => {
         if (cancelled) return;
-        setState((s) => ({ ...s, data: s.key === key ? s.data : null, loading: false, error: extractError(err, 'Error'), key }));
+        // Keep the shown data only on transient errors (network, timeout, rate limit,
+        // server); a 4xx such as lost access hides it.
+        const status = (err as { response?: { status?: number } } | null)?.response?.status;
+        const transient = status == null || status === 408 || status === 429 || status >= 500;
+        setState((s) => ({ data: transient && s.key === key ? s.data : null, loading: false, error: extractError(err, 'Error'), key }));
         flush();
       },
     );

@@ -202,7 +202,9 @@ export const EventDialog = ({
   const validate = (): string | null => {
     if (!form.title.trim()) return t('error_title');
     const input = toInput(form);
-    if (input.end < input.start) return t('error_end');
+    // During a clock change the wall times of an existing timed event can run backwards;
+    // the API checks the actual instants after resolving any edited wall times.
+    if ((!occ || occ.all_day || form.allDay || form.startDate !== form.endDate) && input.end < input.start) return t('error_end');
     if (form.repeat.freq !== 'none' && form.repeat.end === 'until' && form.repeat.until && form.repeat.until < form.startDate) return t('error_until');
     return null;
   };
@@ -212,10 +214,24 @@ export const EventDialog = ({
     setError(null);
     try {
       const input = toInput(form);
+      // Unchanged times are sent as the stored instants, so an ambiguous wall time
+      // (clock change) never moves the event by an hour.
+      if (occ && !occ.all_day && !form.allDay) {
+        if (form.startDate === wallDate(occ.start) && form.startTime === wallTime(occ.start)) input.start = occ.start;
+        if (form.endDate === wallDate(occ.end) && form.endTime === wallTime(occ.end)) input.end = occ.end;
+      }
       if (occ && scope !== 'this' && input.rrule && !weekdaysChosen.current) {
         input.rrule = shiftWeekday(input.rrule, initialStartDate.current, form.startDate);
       }
       if (occ) {
+        // A modified occurrence may carry its own title, description and location. For
+        // the series, only fields edited in this dialog replace the series values.
+        if (occ.modified && (scope === 'all' || scope === 'following')) {
+          const master = await calendarApi.get(occ.id);
+          if (form.title === occ.title) input.title = master.title;
+          if (form.description === (occ.description ?? '')) input.description = master.description;
+          if (form.location === (occ.location ?? '')) input.location = master.location;
+        }
         await calendarApi.update(occ.id, { ...input, scope, occurrence_start: occ.occurrence_start });
       } else {
         let id = createdId;
