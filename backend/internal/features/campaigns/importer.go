@@ -145,6 +145,10 @@ func ParseCSV(text string) ([]ImportRow, error) {
 			columns, start = mapped, 1
 		}
 	}
+	// The read loop allows one extra record for a header; without one it is a row.
+	if len(records)-start > maxImportRows {
+		return nil, httpx.Invalid("too many rows")
+	}
 	rows := []ImportRow{}
 	for i := start; i < len(records); i++ {
 		rec := records[i]

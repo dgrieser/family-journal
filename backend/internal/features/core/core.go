@@ -43,9 +43,9 @@ func Register(d *platform.Deps) {
 	d.Scheduler.Register("files.orphans", 24*time.Hour, h.cleanupOrphanFiles)
 }
 
-// cleanupOrphanFiles removes event attachments whose event no longer exists. Events are
-// deleted from several features (calendar, campaigns, handovers); this job keeps the
-// file store consistent for all of them.
+// cleanupOrphanFiles removes event and incident attachments whose owner no longer
+// exists. Events are deleted from several features (calendar, campaigns, handovers),
+// and an upload can race with a delete; this job keeps the file store consistent.
 func (h *handler) cleanupOrphanFiles(ctx context.Context, _ time.Time) error {
 	var rows []struct {
 		ID       int64 `db:"id"`
@@ -53,7 +53,11 @@ func (h *handler) cleanupOrphanFiles(ctx context.Context, _ time.Time) error {
 	}
 	if err := h.d.DB.SelectContext(ctx, &rows, `SELECT f.id, f.family_id FROM files f
 		LEFT JOIN events e ON e.id = f.owner_id
-		WHERE f.owner_type = 'event' AND f.owner_id IS NOT NULL AND e.id IS NULL`); err != nil {
+		WHERE f.owner_type = 'event' AND f.owner_id IS NOT NULL AND e.id IS NULL
+		UNION ALL
+		SELECT f.id, f.family_id FROM files f
+		LEFT JOIN incidents i ON i.id = f.owner_id AND i.family_id = f.family_id
+		WHERE f.owner_type = 'incident' AND f.owner_id IS NOT NULL AND i.id IS NULL`); err != nil {
 		return err
 	}
 	for _, r := range rows {

@@ -440,6 +440,11 @@ func readEventData(cb *ics.ComponentBase, loc *time.Location) (*eventData, error
 	if class := propValue(cb, ics.ComponentPropertyClass); strings.EqualFold(class, "PRIVATE") || strings.EqualFold(class, "CONFIDENTIAL") {
 		d.Visibility = "private"
 	}
+	// Extra dates (RDATE) are not supported; like an unsupported RRULE the event is
+	// skipped instead of silently losing occurrences.
+	if cb.GetProperty(ics.ComponentPropertyRdate) != nil {
+		return nil, errors.New("unsupported RDATE")
+	}
 	if rr := propValue(cb, ics.ComponentPropertyRrule); rr != "" {
 		// A timed series repeats in the zone of its DTSTART (UTC or TZID), even when it
 		// equals the family timezone today; floating times and all-day series repeat in

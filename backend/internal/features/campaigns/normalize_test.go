@@ -146,3 +146,17 @@ func TestDetectSeparatorIgnoresQuotedValues(t *testing.T) {
 		}
 	}
 }
+
+// The row limit applies to data rows, with and without a header.
+func TestParseCSVRowLimit(t *testing.T) {
+	rows := func(n int) string { return strings.Repeat("Dr. Weber;;030 1\n", n) }
+	if _, err := ParseCSV(rows(maxImportRows)); err != nil {
+		t.Fatalf("limit without header: %v", err)
+	}
+	if _, err := ParseCSV(rows(maxImportRows + 1)); err == nil {
+		t.Fatal("limit+1 without header accepted")
+	}
+	if _, err := ParseCSV("Name;Fachrichtung;Telefon\n" + rows(maxImportRows)); err != nil {
+		t.Fatalf("limit with header: %v", err)
+	}
+}

@@ -389,3 +389,17 @@ func TestImportSkipsUnsupportedRRule(t *testing.T) {
 		t.Fatalf("got %+v, %d skipped", events, skipped)
 	}
 }
+
+// An event with extra dates (RDATE) is skipped instead of losing them.
+func TestImportSkipsRDate(t *testing.T) {
+	ics := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\n" +
+		"BEGIN:VEVENT\r\nUID:a@example.com\r\nDTSTAMP:20261101T000000Z\r\nDTSTART:20261203T080000Z\r\nDTEND:20261203T090000Z\r\nRDATE:20261210T080000Z\r\nSUMMARY:A\r\nEND:VEVENT\r\n" +
+		"END:VCALENDAR\r\n"
+	events, skipped, err := parseICS([]byte(ics), time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 0 || skipped != 1 {
+		t.Fatalf("got %+v, %d skipped", events, skipped)
+	}
+}

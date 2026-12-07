@@ -597,13 +597,15 @@ func (s *Service) Delete(scope services.AccessScope, id int64) error {
 	if err != nil {
 		return err
 	}
-	if _, err := s.DB.Exec(`DELETE FROM documents WHERE id = ? AND family_id = ?`, id, scope.FamilyID); err != nil {
-		return err
-	}
+	// The file goes first (documents.file_id is set to NULL by the foreign key): if that
+	// fails, the document stays and the delete can be retried.
 	if d.FileID != nil {
-		return s.Files.Delete(*d.FileID, scope.FamilyID)
+		if err := s.Files.Delete(*d.FileID, scope.FamilyID); err != nil {
+			return err
+		}
 	}
-	return nil
+	_, err = s.DB.Exec(`DELETE FROM documents WHERE id = ? AND family_id = ?`, id, scope.FamilyID)
+	return err
 }
 
 // FilePath returns the stored file of a visible document.
