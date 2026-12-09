@@ -339,7 +339,7 @@ func (c *Client) decodeWhole(r io.Reader, on func(llm.Chunk) error) (*llm.Respon
 		return nil, fmt.Errorf("%s: decode response: %w", c.cfg.Name, err)
 	}
 	if len(whole.Choices) == 0 {
-		return nil, &llm.Error{Provider: c.cfg.Name, Message: "response has no choices"}
+		return nil, &llm.Error{Provider: c.cfg.Name, Message: "response has no choices", Internal: true}
 	}
 	ch := whole.Choices[0]
 	var split thinkSplitter

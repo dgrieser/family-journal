@@ -441,3 +441,30 @@ func TestStoreExternalChecksETagAndOwner(t *testing.T) {
 		t.Fatalf("owner left: %v", err)
 	}
 }
+
+// A download parsed with the timezone from before a change is stored in the
+// family's current timezone.
+func TestStoreExternalUsesCurrentTimezone(t *testing.T) {
+	e := newEnv(t)
+	f := e.family("")
+	owner := e.member(f, models.MemberParent)
+	res, err := e.db.Exec(`INSERT INTO external_calendars (family_id, user_id, name, url, visibility, created_at)
+		VALUES (?, ?, 'Privat', 'https://example.com/cal.ics', 'family', UTC_TIMESTAMP())`, f.ID, owner.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calID, _ := res.LastInsertId()
+	floating := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\nBEGIN:VEVENT\r\nUID:f@example.com\r\nDTSTAMP:20261101T000000Z\r\nDTSTART:20261203T080000\r\nDTEND:20261203T090000\r\nSUMMARY:F\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+	tag := `"t1"`
+	// Parsed with UTC (old timezone); the family is in Europe/Berlin now.
+	if err := e.svc.storeExternal(calID, f.ID, owner.UserID, nil, "family", []byte(floating), time.UTC, nil, &tag); err != nil {
+		t.Fatal(err)
+	}
+	var start time.Time
+	if err := e.db.Get(&start, `SELECT starts_at FROM events WHERE external_calendar_id = ?`, calID); err != nil {
+		t.Fatal(err)
+	}
+	if want := time.Date(2026, 12, 3, 7, 0, 0, 0, time.UTC); !start.Equal(want) {
+		t.Fatalf("starts_at = %v, want %v", start, want)
+	}
+}

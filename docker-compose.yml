@@ -25,6 +25,7 @@ services:
       MAX_UPLOAD_MB: "25"
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
       SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-true}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       HOLIDAYS_API_URL: ${HOLIDAYS_API_URL-https://openholidaysapi.org}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}

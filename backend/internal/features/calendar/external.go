@@ -428,13 +428,30 @@ func (s *Service) download(ctx context.Context, rawURL string, etag *string) ([]
 // stores the new ETag. Events keep their IDs when their UID stays the same. With the
 // calendar row locked it stores only if the ETag is still the one the download started
 // from (a concurrent refresh may have stored a newer version) and the owner is still
-// an active member (they may have left during the download).
+// an active member (they may have left during the download). The file is parsed in
+// the family's current timezone.
 func (s *Service) storeExternal(calID, familyID, owner int64, color *string, visibility string, data []byte, loc *time.Location, previousTag, newTag *string) error {
 	events, _, err := parseICS(data, loc)
 	if err != nil {
 		return err
 	}
 	return s.inTx(func(tx *sqlx.Tx) error {
+		// The family row lock (taken first, as UpdateFamily does) keeps a timezone
+		// change from running in between; if the timezone changed during the
+		// download, parse again so all-day and floating times use the new zone.
+		var timezone string
+		if err := tx.Get(&timezone, `SELECT timezone FROM families WHERE id = ? FOR SHARE`, familyID); err != nil {
+			return err
+		}
+		if timezone != loc.String() {
+			currentLoc, err := time.LoadLocation(timezone)
+			if err != nil {
+				currentLoc = time.UTC
+			}
+			if events, _, err = parseICS(data, currentLoc); err != nil {
+				return err
+			}
+		}
 		var current bool
 		if err := tx.Get(&current, `SELECT BINARY etag <=> BINARY ? FROM external_calendars WHERE id = ? FOR UPDATE`, previousTag, calID); err != nil {
 			return err

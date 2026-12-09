@@ -247,7 +247,7 @@ func TestGivesUpWhenTheWaitBudgetIsSpent(t *testing.T) {
 	c := New(Config{Name: "fixture", BaseURL: srv.URL, Retrier: rt})
 	_, err := c.Complete(context.Background(), &llm.Request{Model: "m"})
 	var le *llm.Error
-	if !errors.As(err, &le) || le.Status != http.StatusTooManyRequests || !strings.Contains(err.Error(), "Please try again in a moment. (still rate limited after waiting") {
+	if !errors.As(err, &le) || le.Status != http.StatusTooManyRequests || !strings.Contains(err.Error(), "HTTP 429: rate limited (still rate limited after waiting") || strings.Contains(err.Error(), "Rate limit exceeded") {
 		t.Fatalf("err = %v", err)
 	}
 	if calls.Load() >= 5 {

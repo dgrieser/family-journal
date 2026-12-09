@@ -39,9 +39,14 @@ export const ExpenseForm = ({ expense, categories, members: activeMembers, onClo
   const [categoryId, setCategoryId] = useState<number | null>(expense?.category_id ?? null);
   const [personId, setPersonId] = useState<number | null>(expense?.person_id ?? null);
   const [payerId, setPayerId] = useState<number | null>(expense?.paid_by_user_id ?? me);
-  const [split, setSplit] = useState<SplitValue>(
-    expense ? { mode: expense.split_mode, percent: expense.split_mode === 'custom' ? percentFromShares(expense.shares) : {} } : { mode: 'equal', percent: {} },
+  // Until the split is edited, a new expense follows the category's default split
+  // (equal for a category without one).
+  const [editedSplit, setSplit] = useState<SplitValue | null>(
+    expense ? { mode: expense.split_mode, percent: expense.split_mode === 'custom' ? percentFromShares(expense.shares) : {} } : null,
   );
+  const defaultShares = categories.find((c) => c.id === categoryId)?.default_shares;
+  const split: SplitValue =
+    editedSplit ?? (defaultShares?.length ? { mode: 'custom', percent: percentFromShares(defaultShares) } : { mode: 'equal', percent: {} });
   const [notes, setNotes] = useState(expense?.notes ?? '');
   const [receiptId, setReceiptId] = useState<number | null>(expense?.receipt_file_id ?? null);
   const [uploading, setUploading] = useState(false);
@@ -49,12 +54,6 @@ export const ExpenseForm = ({ expense, categories, members: activeMembers, onClo
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const pickCategory = (id: number | null) => {
-    setCategoryId(id);
-    const cat = categories.find((c) => c.id === id);
-    // A category with a default split pre-fills the custom split of new expenses.
-    if (!expense && cat && cat.default_shares.length > 0) setSplit({ mode: 'custom', percent: percentFromShares(cat.default_shares) });
-  };
 
   const upload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -72,9 +71,10 @@ export const ExpenseForm = ({ expense, categories, members: activeMembers, onClo
       if (s) {
         if (s.merchant && !title.trim()) setTitle(s.merchant);
         if (s.total_cents > 0) setAmount(amountInput(s.total_cents, i18n.language));
-        if (s.date) setSpentOn(s.date);
+        // A plan expense keeps its due date (the server refuses a change).
+        if (s.date && expense?.plan_id == null) setSpentOn(s.date);
         if (s.currency) setCurrency(s.currency);
-        if (s.category_id) pickCategory(s.category_id);
+        if (s.category_id) setCategoryId(s.category_id);
         setAiNote({ tone: 'success', text: t('ai_prefilled') });
       } else if (llmEnabled && res.data.ai_error) {
         setAiNote({ tone: 'warning', text: t(`ai_error_${res.data.ai_error}`, { defaultValue: t('ai_error_failed') }) });
@@ -189,7 +189,7 @@ export const ExpenseForm = ({ expense, categories, members: activeMembers, onClo
             <Input type="date" value={spentOn} onChange={(e) => setSpentOn(e.target.value)} required disabled={expense?.plan_id != null} />
           </Field>
           <Field label={tc('category')} className="col-span-2 sm:col-span-1">
-            <Select value={categoryId ?? ''} onChange={(e) => pickCategory(e.target.value ? Number(e.target.value) : null)}>
+            <Select value={categoryId ?? ''} onChange={(e) => setCategoryId(e.target.value ? Number(e.target.value) : null)}>
               <option value="">{t('no_category')}</option>
               {categories.map((c) => (
                 <option key={c.id} value={c.id}>

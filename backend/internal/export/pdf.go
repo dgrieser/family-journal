@@ -146,15 +146,31 @@ func (d *PDF) Meta(pairs [][2]string) {
 		if strings.TrimSpace(kv[1]) == "" {
 			continue
 		}
-		y := d.pdf.GetY()
+		// Label and value are written line by line side by side, so a page
+		// break moves both columns together.
+		const height = lineHeight + 0.6
 		d.pdf.SetFont(fontFamily, "B", 9.5)
-		d.pdf.MultiCell(labelW, lineHeight+0.6, clean(kv[0]), "", "L", false)
-		yAfterLabel := d.pdf.GetY()
-		d.pdf.SetXY(margin+labelW, y)
+		labels := d.splitText(kv[0], labelW-2)
 		d.pdf.SetFont(fontFamily, "", 9.5)
-		d.pdf.MultiCell(d.contentWidth()-labelW, lineHeight+0.6, clean(kv[1]), "", "L", false)
-		if yAfterLabel > d.pdf.GetY() {
-			d.pdf.SetY(yAfterLabel)
+		valueW := d.contentWidth() - labelW
+		values := d.splitText(kv[1], valueW-2)
+		_, pageH := d.pdf.GetPageSize()
+		for i := 0; i < max(len(labels), len(values)); i++ {
+			if d.pdf.GetY()+height > pageH-margin-6 {
+				d.pdf.AddPage()
+			}
+			y := d.pdf.GetY()
+			if i < len(labels) {
+				d.pdf.SetXY(margin, y)
+				d.pdf.SetFont(fontFamily, "B", 9.5)
+				d.pdf.CellFormat(labelW, height, labels[i], "", 0, "L", false, 0, "")
+			}
+			if i < len(values) {
+				d.pdf.SetXY(margin+labelW, y)
+				d.pdf.SetFont(fontFamily, "", 9.5)
+				d.pdf.CellFormat(valueW, height, values[i], "", 0, "L", false, 0, "")
+			}
+			d.pdf.SetY(y + height)
 		}
 	}
 	d.pdf.Ln(3)

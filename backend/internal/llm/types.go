@@ -201,6 +201,10 @@ type Error struct {
 	// Unsupported marks a rejection of a request feature (structured output,
 	// reasoning effort), so callers can retry without it.
 	Unsupported bool
+	// Internal marks a Message written by this code (not the provider), which
+	// Error may include. Provider messages can echo private input and stay out
+	// of Error (and so out of logs); callers can still inspect Message.
+	Internal bool
 
 	header http.Header
 }
@@ -221,8 +225,14 @@ func (e *Error) Response() *http.Response {
 }
 
 func (e *Error) Error() string {
-	if e.Status > 0 {
-		return fmt.Sprintf("%s: HTTP %d: %s", e.Provider, e.Status, Redact(e.Message))
+	if e.Status == http.StatusTooManyRequests {
+		return fmt.Sprintf("%s: HTTP %d: rate limited", e.Provider, e.Status)
 	}
-	return fmt.Sprintf("%s: %s", e.Provider, Redact(e.Message))
+	if e.Status > 0 {
+		return fmt.Sprintf("%s: HTTP %d", e.Provider, e.Status)
+	}
+	if e.Internal {
+		return fmt.Sprintf("%s: %s", e.Provider, Redact(e.Message))
+	}
+	return fmt.Sprintf("%s: provider request failed", e.Provider)
 }

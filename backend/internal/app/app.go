@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"log"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -70,6 +71,7 @@ func New(cfg config.Config, service *services.Service, store *session.Store, dep
 		// Keep CSRF cookie readable by the browser so the SPA can send it in X-CSRF-Token.
 		Except: []string{"csrf_"},
 	}))
+	clientKey := clientKeyFunc(cfg.TrustedProxies)
 	if cfg.RateLimitMax > 0 {
 		app.Use(limiter.New(limiter.Config{
 			Max:          cfg.RateLimitMax,
@@ -164,24 +166,39 @@ func New(cfg config.Config, service *services.Service, store *session.Store, dep
 	return app
 }
 
-// clientKey identifies the client for rate limits: the first X-Forwarded-For address,
-// X-Real-IP, or the connection address.
-func clientKey(c *fiber.Ctx) string {
-	forwardedFor := c.Get(fiber.HeaderXForwardedFor)
-	if forwardedFor != "" {
-		parts := strings.Split(forwardedFor, ",")
-		if len(parts) > 0 {
-			clientIP := strings.TrimSpace(parts[0])
-			if clientIP != "" {
-				return clientIP
-			}
+// clientKeyFunc identifies the client for rate limits. X-Real-IP is used only
+// when the connection comes from a trusted proxy (nginx sets it to the address
+// it sees, overwriting any client value); otherwise the connection address
+// counts, so clients cannot pick their own key. X-Forwarded-For is not used:
+// nginx appends to it, so its first entry is client-controlled.
+func clientKeyFunc(trusted []string) func(*fiber.Ctx) string {
+	var prefixes []netip.Prefix
+	for _, t := range trusted {
+		if p, err := netip.ParsePrefix(t); err == nil {
+			prefixes = append(prefixes, p.Masked())
+		} else if a, err := netip.ParseAddr(t); err == nil {
+			prefixes = append(prefixes, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
+		} else {
+			log.Printf("warning: ignoring invalid TRUSTED_PROXIES entry %q", t)
 		}
 	}
-	realIP := strings.TrimSpace(c.Get("X-Real-IP"))
-	if realIP != "" {
-		return realIP
+	return func(c *fiber.Ctx) string {
+		peer := c.Context().RemoteIP().String()
+		addr, err := netip.ParseAddr(peer)
+		if err != nil {
+			return peer
+		}
+		addr = addr.Unmap()
+		for _, p := range prefixes {
+			if p.Contains(addr) {
+				if realIP := strings.TrimSpace(c.Get("X-Real-IP")); realIP != "" {
+					return realIP
+				}
+				break
+			}
+		}
+		return addr.String()
 	}
-	return c.IP()
 }
 
 // registerFeatures adds every feature module. Each module owns its routes and jobs.

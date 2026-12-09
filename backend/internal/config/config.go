@@ -34,6 +34,9 @@ type Config struct {
 	HolidaysAPIURL string
 	// SchedulerEnabled turns the background job runner on or off.
 	SchedulerEnabled bool
+	// TrustedProxies are the peer addresses or CIDR ranges (the nginx frontend)
+	// whose X-Real-IP header names the client for rate limits.
+	TrustedProxies []string
 }
 
 func Load() Config {
@@ -61,6 +64,7 @@ func Load() Config {
 		PublicBaseURL:    strings.TrimRight(getEnv("PUBLIC_BASE_URL", "http://localhost:3000"), "/"),
 		HolidaysAPIURL:   getEnvAllowEmpty("HOLIDAYS_API_URL", "https://openholidaysapi.org"),
 		SchedulerEnabled: getEnv("SCHEDULER_ENABLED", "true") == "true",
+		TrustedProxies:   getEnvList("TRUSTED_PROXIES", []string{"127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"}),
 	}
 }
 

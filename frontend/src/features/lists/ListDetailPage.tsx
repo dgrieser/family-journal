@@ -365,6 +365,10 @@ export const ListDetailPage = () => {
       >
         <form id="template-form" onSubmit={saveTemplate} className="space-y-3">
           <p className="text-sm text-stone-500">{t('save_template_hint')}</p>
+          {/* Templates are shared with the whole family, also those saved from a private list. */}
+          <p className="text-sm font-medium">
+            {t('visibility_label')}: {t('visibility_family')}
+          </p>
           <Field label={t('template_title')}>
             <Input value={templateTitle ?? ''} onChange={(e) => setTemplateTitle(e.target.value)} required maxLength={255} />
           </Field>

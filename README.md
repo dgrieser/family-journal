@@ -114,6 +114,7 @@ Services:
 | `DB_MAX_LIFETIME_MINUTES` | Max connection lifetime (minutes) | `5` |
 | `RATE_LIMIT_MAX` | Requests allowed per rate-limit window (`<=0` disables limiter) | `200` |
 | `RATE_LIMIT_WINDOW_SECONDS` | Rate-limit window in seconds | `60` |
+| `TRUSTED_PROXIES` | Comma-separated peer addresses/CIDR ranges (the nginx frontend) whose `X-Real-IP` header identifies the client for rate limits; other peers are keyed by their connection address | loopback and private ranges |
 | `ADMIN_EMAIL` | Email of an existing user to promote to admin on startup | *(optional)* |
 | `SMTP_HOST` | SMTP server hostname; if unset, no emails are sent | *(optional)* |
 | `SMTP_PORT` | SMTP server port | `587` |

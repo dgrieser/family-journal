@@ -119,14 +119,14 @@ func (c *Client) Stream(ctx context.Context, req *llm.Request, on func(llm.Chunk
 	}
 	if msg.StopReason == "" {
 		// the stream closed without its final events
-		return nil, &llm.Error{Provider: c.cfg.Name, Message: "stream ended before the reply was complete"}
+		return nil, &llm.Error{Provider: c.cfg.Name, Message: "stream ended before the reply was complete", Internal: true}
 	}
 	if msg.StopReason == sdk.StopReasonRefusal {
 		reason := string(msg.StopDetails.Category)
 		if reason == "" {
 			reason = "unspecified"
 		}
-		return nil, &llm.Error{Provider: c.cfg.Name, Message: "the model declined to answer (refusal: " + reason + ")"}
+		return nil, &llm.Error{Provider: c.cfg.Name, Message: "the model declined to answer (refusal: " + reason + ")", Internal: true}
 	}
 	var text, reasoning strings.Builder
 	for _, block := range msg.Content {
