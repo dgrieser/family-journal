@@ -169,7 +169,15 @@ func ParseHours(text, kind string) ([]Hours, error) {
 		if err != nil {
 			return nil, err
 		}
-		ranges := rangeRe.FindAllStringSubmatch(g[firstDigit:], -1)
+		// A weekday after the first time starts another group: refuse it instead
+		// of giving its times to the first group's days.
+		times := g[firstDigit:]
+		for _, word := range strings.FieldsFunc(strings.ToLower(times), func(r rune) bool { return r < 'a' || r > 'z' }) {
+			if _, ok := weekdayNames[word]; ok {
+				return nil, fmt.Errorf("separate weekday groups with ';' in %q", g)
+			}
+		}
+		ranges := rangeRe.FindAllStringSubmatch(times, -1)
 		if len(ranges) == 0 {
 			return nil, fmt.Errorf("no time range in %q", g)
 		}

@@ -145,10 +145,19 @@ export const CalendarPage = () => {
 
   useEffect(() => {
     if (!range || !showHolidays || !holidaysEnabled) return;
+    // A late answer for an earlier range must not replace the current holidays.
+    let active = true;
     calendarApi
       .holidays(range.start, addDays(range.end, -1))
-      .then(setHolidays)
-      .catch(() => setHolidays([]));
+      .then((items) => {
+        if (active) setHolidays(items);
+      })
+      .catch(() => {
+        if (active) setHolidays([]);
+      });
+    return () => {
+      active = false;
+    };
   }, [range, showHolidays, holidaysEnabled, i18n.language]);
 
   const openEvent = useCallback(

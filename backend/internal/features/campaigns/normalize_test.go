@@ -60,6 +60,11 @@ func TestParseHours(t *testing.T) {
 		t.Fatalf("last = %+v", got[10])
 	}
 
+	// A second weekday group after a comma must not inherit the first group's days.
+	if _, err := ParseHours("Mo 09:00-11:00, Di 13:00-15:00", "phone"); err == nil {
+		t.Fatal("weekday group separated by a comma must be refused")
+	}
+
 	got, err = ParseHours("Di, Do: 8-12 | Fr–Mo 10:00 – 11:00", "opening")
 	if err != nil {
 		t.Fatal(err)
