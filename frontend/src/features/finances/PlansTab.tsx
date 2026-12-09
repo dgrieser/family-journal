@@ -10,7 +10,7 @@ import { useAuthStore } from '../../store';
 import { userName, type FamilyMember } from '../../types';
 import { extractError } from '../../utils/apiError';
 import { SplitEditor } from './SplitEditor';
-import { percentFromShares, sharesFromPercent, type SplitValue } from './split';
+import { categoryDefaultSplit, percentFromShares, sharesFromPercent, type SplitValue } from './split';
 import type { Category, Plan } from './types';
 import { amountInput, categoryLabel, parseAmount } from './utils';
 
@@ -25,7 +25,10 @@ const PlanForm = ({ plan, categories, members, onClose, onSaved }: { plan: Plan 
   const [categoryId, setCategoryId] = useState<number | null>(plan?.category_id ?? null);
   const [personId, setPersonId] = useState<number | null>(plan?.person_id ?? null);
   const [payerId, setPayerId] = useState<number | null>(plan?.paid_by_user_id ?? me);
-  const [split, setSplit] = useState<SplitValue>(plan ? { mode: plan.split_mode, percent: percentFromShares(plan.shares) } : { mode: 'equal', percent: {} });
+  // Like new expenses: until the split is edited, a new plan follows the category's
+  // default split (equal for a category without one).
+  const [editedSplit, setSplit] = useState<SplitValue | null>(plan ? { mode: plan.split_mode, percent: percentFromShares(plan.shares) } : null);
+  const split: SplitValue = editedSplit ?? categoryDefaultSplit(categories, categoryId, members);
   const [interval, setPlanInterval] = useState<Plan['interval']>(plan?.interval ?? 'monthly');
   const [everyN, setEveryN] = useState(plan?.every_n ?? 1);
   const [start, setStart] = useState(plan?.start_on ?? todayISO());
@@ -121,13 +124,7 @@ const PlanForm = ({ plan, categories, members, onClose, onSaved }: { plan: Plan 
           <Field label={tc('category')}>
             <Select
               value={categoryId ?? ''}
-              onChange={(e) => {
-                const id = e.target.value ? Number(e.target.value) : null;
-                setCategoryId(id);
-                // Like new expenses: a category with a default split pre-fills new plans.
-                const shares = categories.find((c) => c.id === id)?.default_shares;
-                if (!plan && shares?.length) setSplit({ mode: 'custom', percent: percentFromShares(shares) });
-              }}
+              onChange={(e) => setCategoryId(e.target.value ? Number(e.target.value) : null)}
             >
               <option value="">{t('no_category')}</option>
               {categories.map((c) => (

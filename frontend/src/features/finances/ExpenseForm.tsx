@@ -10,7 +10,7 @@ import { useAuthStore, useFeatures } from '../../store';
 import { userName, type FamilyMember } from '../../types';
 import { extractError } from '../../utils/apiError';
 import { SplitEditor } from './SplitEditor';
-import { percentFromShares, sharesFromPercent, type SplitValue } from './split';
+import { categoryDefaultSplit, percentFromShares, sharesFromPercent, type SplitValue } from './split';
 import type { Category, Expense, ReceiptResult } from './types';
 import { amountInput, categoryLabel, parseAmount } from './utils';
 
@@ -44,9 +44,7 @@ export const ExpenseForm = ({ expense, categories, members: activeMembers, onClo
   const [editedSplit, setSplit] = useState<SplitValue | null>(
     expense ? { mode: expense.split_mode, percent: expense.split_mode === 'custom' ? percentFromShares(expense.shares) : {} } : null,
   );
-  const defaultShares = categories.find((c) => c.id === categoryId)?.default_shares;
-  const split: SplitValue =
-    editedSplit ?? (defaultShares?.length ? { mode: 'custom', percent: percentFromShares(defaultShares) } : { mode: 'equal', percent: {} });
+  const split: SplitValue = editedSplit ?? categoryDefaultSplit(categories, categoryId, members);
   const [notes, setNotes] = useState(expense?.notes ?? '');
   const [receiptId, setReceiptId] = useState<number | null>(expense?.receipt_file_id ?? null);
   const [uploading, setUploading] = useState(false);

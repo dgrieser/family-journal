@@ -23,8 +23,14 @@ const CHIPS: Record<StatusField, string[]> = {
   mood: ['happy', 'balanced', 'tired', 'sad'],
 };
 
+// Keyed by ID: moving to another handover (prev/next links) starts with a fresh
+// draft instead of carrying unsaved notes into the other record.
 export const HandoverDetailPage = () => {
   const { id = '' } = useParams();
+  return <HandoverEditor key={id} id={id} />;
+};
+
+const HandoverEditor = ({ id }: { id: string }) => {
   const { t } = useTranslation('handovers');
   const { t: tc } = useTranslation('common');
   const navigate = useNavigate();

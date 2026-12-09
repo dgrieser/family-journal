@@ -1,5 +1,5 @@
 import type { FamilyMember } from '../../types';
-import type { Share, SplitMode } from './types';
+import type { Category, Share, SplitMode } from './types';
 
 export interface SplitValue {
   mode: SplitMode;
@@ -21,4 +21,17 @@ export const sharesFromPercent = (percent: Record<number, string>, members: Fami
     out.push({ user_id: m.user_id, basis_points: Math.round(v * 100) });
   }
   return out;
+};
+
+/**
+ * The split a new expense or plan starts with for a category: its default split
+ * when all its shares belong to current members (same rule as the server), else
+ * an equal split.
+ */
+export const categoryDefaultSplit = (categories: Category[], categoryId: number | null, members: FamilyMember[]): SplitValue => {
+  const shares = categories.find((c) => c.id === categoryId)?.default_shares;
+  if (shares?.length && shares.every((s) => members.some((m) => m.user_id === s.user_id))) {
+    return { mode: 'custom', percent: percentFromShares(shares) };
+  }
+  return { mode: 'equal', percent: {} };
 };
