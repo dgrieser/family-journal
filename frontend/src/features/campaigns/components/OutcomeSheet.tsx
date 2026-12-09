@@ -156,7 +156,9 @@ export const OutcomeSheet = ({
         spoken_with: spokenWith,
         notes,
         duration_minutes: duration ? Number(duration) : null,
-        new_status: status,
+        // The appointment booking sets the status; a failed booking must not
+        // leave the entry marked as booked.
+        new_status: status === 'appointment' ? '' : status,
         next_action_at: next ? localInputToIso(next) : null,
         });
         attemptId = attempt.id;

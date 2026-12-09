@@ -186,7 +186,7 @@ export const ExpenseForm = ({ expense, categories, members: activeMembers, onClo
             <Input value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase())} maxLength={3} />
           </Field>
           <Field label={tc('date')} className="col-span-2 sm:col-span-1">
-            <Input type="date" value={spentOn} onChange={(e) => setSpentOn(e.target.value)} required />
+            <Input type="date" value={spentOn} onChange={(e) => setSpentOn(e.target.value)} required disabled={expense?.plan_id != null} />
           </Field>
           <Field label={tc('category')} className="col-span-2 sm:col-span-1">
             <Select value={categoryId ?? ''} onChange={(e) => pickCategory(e.target.value ? Number(e.target.value) : null)}>

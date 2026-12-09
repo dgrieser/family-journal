@@ -106,6 +106,32 @@ func (s *Service) CreateAppointment(scope services.AccessScope, entryID int64, i
 	now := s.now()
 	var apptID int64
 	err = s.inTx(func(tx *sqlx.Tx) error {
+		if in.AttemptID != nil {
+			// A retry after a lost response sends the same attempt again: return the
+			// appointment booked for it instead of creating a second one. The attempt
+			// row lock serializes concurrent retries.
+			var attemptID int64
+			if err := tx.Get(&attemptID, `SELECT id FROM contact_attempts WHERE id = ? AND entry_id = ? AND family_id = ? FOR UPDATE`, *in.AttemptID, entryID, scope.FamilyID); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return httpx.Invalid("unknown attempt")
+				}
+				return err
+			}
+			err := tx.Get(&apptID, `SELECT id FROM campaign_appointments WHERE attempt_id = ? AND entry_id = ? AND family_id = ? ORDER BY id LIMIT 1`, attemptID, entryID, scope.FamilyID)
+			if err == nil {
+				return nil
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			// The client logs the attempt without a status and leaves it to the
+			// booking, so a failed booking does not show the entry as booked. Same
+			// rule as canChangeAttempt: others' attempts only by owners and parents.
+			if _, err := tx.Exec(`UPDATE contact_attempts SET new_status = 'appointment' WHERE id = ? AND (? OR created_by_user_id = ?)`,
+				attemptID, scope.CanEditOthers(), scope.UserID); err != nil {
+				return err
+			}
+		}
 		res, err := tx.Exec(`INSERT INTO events (family_id, title, description, location, contact_id, starts_at, ends_at, all_day, source, source_ref, created_by_user_id, updated_by_user_id, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, FALSE, 'campaign', ?, ?, ?, ?, ?)`,
 			scope.FamilyID, title, description, nullStr(location), e.ContactID, startUTC, endUTC, fmt.Sprintf("campaign_entry:%d", entryID), scope.UserID, scope.UserID, now, now)

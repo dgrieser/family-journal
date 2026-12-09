@@ -60,5 +60,7 @@ func (s *Service) DeletePerson(scope AccessScope, personID int64) error {
 	if existing.IsChild && !scope.Can(CapChildWrite) {
 		return ErrPermission
 	}
-	return s.Persons.DeletePerson(personID, scope.FamilyID, scope.OwnerFilter())
+	// The repository repeats the check atomically and also refuses persons that
+	// still have vault data after the child flag was removed.
+	return s.Persons.DeletePerson(personID, scope.FamilyID, scope.OwnerFilter(), scope.Can(CapChildWrite))
 }

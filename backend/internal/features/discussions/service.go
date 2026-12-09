@@ -621,26 +621,18 @@ func (s *Service) SetParticipants(scope services.AccessScope, id int64, userIDs 
 // recipients returns the other participants grouped by UI language.
 func (s *Service) recipients(d *Discussion, authorID int64) map[string][]int64 {
 	out := map[string][]int64{}
-	var ids []int64
-	for _, p := range d.Participants {
-		if p.UserID != authorID {
-			ids = append(ids, p.UserID)
-		}
-	}
-	if len(ids) == 0 {
-		return out
-	}
+	// Read participants from the database instead of the possibly stale
+	// in-memory list: removed participants must not receive message texts.
 	// Only current, active members whose role still allows discussions get notified.
-	q, args, err := sqlx.In(`SELECT u.id, u.locale FROM users u JOIN family_members fm ON fm.user_id = u.id
-		WHERE u.id IN (?) AND u.active = TRUE AND fm.family_id = ? AND fm.role IN ('owner','parent','caregiver')`, ids, d.FamilyID)
-	if err != nil {
-		return out
-	}
 	var rows []struct {
 		ID     int64  `db:"id"`
 		Locale string `db:"locale"`
 	}
-	if err := s.DB.Select(&rows, q, args...); err != nil {
+	if err := s.DB.Select(&rows, `SELECT u.id, u.locale FROM discussion_participants dp
+		JOIN users u ON u.id = dp.user_id
+		JOIN family_members fm ON fm.user_id = u.id
+		WHERE dp.discussion_id = ? AND fm.family_id = ? AND u.id <> ?
+			AND u.active = TRUE AND fm.role IN ('owner','parent','caregiver')`, d.ID, d.FamilyID, authorID); err != nil {
 		return out
 	}
 	for _, r := range rows {

@@ -331,6 +331,14 @@ func TestPlanGenerationIsIdempotent(t *testing.T) {
 	if len(exps[0].Shares) != 2 || exps[0].SplitMode != SplitEqual {
 		t.Fatalf("generated expense shares: %+v", exps[0])
 	}
+	// A plan expense keeps its due date: moving it would block that date's booking.
+	gen := exps[0]
+	if _, err := f.s.UpdateExpense(f.owner, gen.ID, ExpenseInput{Title: gen.Title, AmountCents: gen.AmountCents, SpentOn: "2027-03-15", SplitMode: SplitEqual}); err == nil {
+		t.Fatal("moving a plan expense to another date must fail")
+	}
+	if _, err := f.s.UpdateExpense(f.owner, gen.ID, ExpenseInput{Title: "Musikschule (Feb)", AmountCents: gen.AmountCents, SpentOn: gen.SpentOn.String(), SplitMode: SplitEqual}); err != nil {
+		t.Fatalf("editing a plan expense on its date: %v", err)
+	}
 	if err := f.s.DeletePlan(f.owner, p.ID, false); err != nil {
 		t.Fatal(err)
 	}

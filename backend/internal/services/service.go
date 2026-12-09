@@ -57,7 +57,7 @@ type PersonRepository interface {
 	CreatePerson(person *models.Person) error
 	GetPerson(id, familyID int64) (*models.Person, error)
 	UpdatePerson(person *models.Person, familyID int64, ownerFilter *int64) error
-	DeletePerson(id, familyID int64, ownerFilter *int64) error
+	DeletePerson(id, familyID int64, ownerFilter *int64, allowChild bool) error
 	ListPersonsPaginated(familyID int64, search string, childrenOnly bool, limit, offset int) ([]models.Person, int, error)
 	ListChildren(familyID int64) ([]models.Person, error)
 	FindOrCreatePerson(familyID, userID int64, name string) (*models.Person, error)

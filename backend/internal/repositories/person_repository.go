@@ -73,12 +73,20 @@ func (r *Repository) UpdatePerson(person *models.Person, familyID int64, ownerFi
 	return nil
 }
 
-func (r *Repository) DeletePerson(id, familyID int64, ownerFilter *int64) error {
+// DeletePerson deletes a person. Without allowChild it refuses children and
+// persons that still have child vault data (profile or records), because the
+// delete cascades to that data.
+func (r *Repository) DeletePerson(id, familyID int64, ownerFilter *int64, allowChild bool) error {
 	query := `DELETE FROM persons WHERE id = ? AND family_id = ?`
 	args := []interface{}{id, familyID}
 	if ownerFilter != nil {
 		query += ` AND created_by_user_id = ?`
 		args = append(args, *ownerFilter)
+	}
+	if !allowChild {
+		query += ` AND is_child = FALSE
+			AND NOT EXISTS (SELECT 1 FROM child_profiles WHERE person_id = persons.id)
+			AND NOT EXISTS (SELECT 1 FROM child_records WHERE person_id = persons.id)`
 	}
 	res, err := r.DB.Exec(query, args...)
 	if err != nil {

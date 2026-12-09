@@ -198,3 +198,26 @@ func TestRecordUpdateAndJournalPost(t *testing.T) {
 		t.Fatalf("unknown child err = %v", err)
 	}
 }
+
+// Deleting a person cascades to the child vault. Without child.write a person with
+// vault data stays protected even after the child flag was removed.
+func TestDeletePersonKeepsVaultWithoutChildWrite(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.s.CreateRecord(f.owner, f.childID, RecordRequest{Type: TypeAllergy, Data: json.RawMessage(`{"name":"Erdnuss"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.DB.Exec(`UPDATE persons SET is_child = FALSE WHERE id = ?`, f.childID); err != nil {
+		t.Fatal(err)
+	}
+	repo := repositories.New(f.s.DB)
+	if err := repo.DeletePerson(f.childID, f.owner.FamilyID, nil, false); !errors.Is(err, models.ErrForbidden) {
+		t.Fatalf("delete without child.write = %v, want ErrForbidden", err)
+	}
+	var n int
+	if err := f.s.DB.Get(&n, `SELECT COUNT(*) FROM child_records WHERE person_id = ?`, f.childID); err != nil || n != 1 {
+		t.Fatalf("records after refused delete = %d, %v", n, err)
+	}
+	if err := repo.DeletePerson(f.childID, f.owner.FamilyID, nil, true); err != nil {
+		t.Fatalf("delete with child.write: %v", err)
+	}
+}

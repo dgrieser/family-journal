@@ -465,6 +465,11 @@ func (s *Service) validateExpense(scope services.AccessScope, in ExpenseInput, o
 	if err != nil {
 		return v, httpx.Invalid("spent_on must be a date (YYYY-MM-DD)")
 	}
+	// A plan expense is booked once per due date (plan_id, spent_on): moving it
+	// to another due date would block the booking of that date.
+	if old != nil && old.PlanID != nil && d.String() != old.SpentOn.String() {
+		return v, httpx.Invalid("spent_on cannot change while the expense is linked to a plan")
+	}
 	v.spentOn = d.Time
 	if v.notes, err = trimmedText(in.Notes, 5000, "notes"); err != nil {
 		return v, err

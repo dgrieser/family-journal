@@ -174,6 +174,15 @@ func TestCampaignFullFlow(t *testing.T) {
 	if appt.EventID == nil || appt.Location != "Hauptstr. 1, 10115 Berlin" || !appt.StartsAt.Equal(time.Date(2027, 1, 12, 9, 30, 0, 0, loc)) {
 		t.Fatalf("appointment = %+v", appt)
 	}
+	// A retry with the same attempt (lost response) returns the booked appointment.
+	retried, err := s.CreateAppointment(f.caregiver, entryA.ID, AppointmentInput{Date: "2027-01-12", Time: "09:30", DurationMinutes: 90, Kind: "diagnostics", AttemptID: &reached.ID})
+	if err != nil || retried.ID != appt.ID {
+		t.Fatalf("retry = %+v, %v; want appointment %d", retried, err, appt.ID)
+	}
+	var apptCount int
+	if err := f.db.Get(&apptCount, `SELECT COUNT(*) FROM campaign_appointments WHERE attempt_id = ?`, reached.ID); err != nil || apptCount != 1 {
+		t.Fatalf("appointments for attempt = %d, %v", apptCount, err)
+	}
 	var ev struct {
 		Title     string        `db:"title"`
 		Source    string        `db:"source"`

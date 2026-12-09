@@ -150,7 +150,9 @@ func (f *fakeRepo) GetPerson(id, familyID int64) (*models.Person, error) {
 func (f *fakeRepo) UpdatePerson(person *models.Person, familyID int64, ownerFilter *int64) error {
 	return nil
 }
-func (f *fakeRepo) DeletePerson(id, familyID int64, ownerFilter *int64) error { return nil }
+func (f *fakeRepo) DeletePerson(id, familyID int64, ownerFilter *int64, allowChild bool) error {
+	return nil
+}
 func (f *fakeRepo) ListPersonsPaginated(familyID int64, search string, childrenOnly bool, limit, offset int) ([]models.Person, int, error) {
 	f.listPersonsArgs.search = search
 	f.listPersonsArgs.limit = limit
