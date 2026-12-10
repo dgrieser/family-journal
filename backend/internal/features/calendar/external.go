@@ -345,7 +345,21 @@ func (s *Service) syncExternal(ctx context.Context, id int64) error {
 			errOwnerNotMember.Error(), id)
 		return errOwnerNotMember
 	}
-	data, etag, notModified, err := s.download(ctx, cal.URL, cal.ETag)
+	// A feed without ETag gets a local revision ("local:<token>"), so the version
+	// check in storeExternal also stops an older download from overwriting a
+	// newer one. A local revision is never sent as If-None-Match.
+	requestTag := cal.ETag
+	if requestTag != nil && strings.HasPrefix(*requestTag, localRevisionPrefix) {
+		requestTag = nil
+	}
+	data, etag, notModified, err := s.download(ctx, cal.URL, requestTag)
+	if err == nil && !notModified && etag == nil {
+		var token string
+		if token, err = newToken(); err == nil {
+			revision := localRevisionPrefix + token
+			etag = &revision
+		}
+	}
 	if err == nil && !notModified {
 		loc, lerr := time.LoadLocation(cal.Timezone)
 		if lerr != nil {
@@ -372,6 +386,10 @@ func (s *Service) syncExternal(ctx context.Context, id int64) error {
 		WHERE id = ? AND BINARY etag <=> BINARY ?`, id, cal.ETag)
 	return err
 }
+
+// localRevisionPrefix marks a stored revision created locally for a feed without
+// ETag. Server ETags are quoted, so they never start with it.
+const localRevisionPrefix = "local:"
 
 func (s *Service) download(ctx context.Context, rawURL string, etag *string) ([]byte, *string, bool, error) {
 	u, err := url.Parse(rawURL)
