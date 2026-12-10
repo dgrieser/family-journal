@@ -36,7 +36,10 @@ export const NewDiscussionModal = ({ open, onClose }: { open: boolean; onClose: 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
+    const form = e.currentTarget;
     if (message.trim() && !(await tone.approve(message, setMessage))) return;
+    // Closed during the tone check: the draft was discarded, do not publish it.
+    if (!form.isConnected) return;
     setSaving(true);
     setError(null);
     try {

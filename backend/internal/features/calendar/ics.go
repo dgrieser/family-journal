@@ -343,6 +343,9 @@ func parseICS(data []byte, loc *time.Location) ([]importedEvent, int, error) {
 			}
 			d := o.data
 			d.RRule, d.RRuleTZ = nil, nil
+			if d.Title == "" {
+				d.Title = masters[i].Data.Title
+			}
 			if d.Description == nil {
 				d.Description = masters[i].Data.Description
 			}
@@ -357,9 +360,12 @@ func parseICS(data []byte, loc *time.Location) ([]importedEvent, int, error) {
 			continue
 		}
 		if !o.cancelled {
-			title := o.data.Title
+			if o.data.Title != "" {
+				title := o.data.Title
+				exc.Title = &title
+			}
 			start, end := o.data.Start, o.data.End
-			exc.Title, exc.Description, exc.Location = &title, o.data.Description, o.data.Location
+			exc.Description, exc.Location = o.data.Description, o.data.Location
 			exc.StartsAt, exc.EndsAt = &start, &end
 		}
 		masters[i].Exceptions = append(masters[i].Exceptions, exc)
@@ -422,7 +428,9 @@ func readEventData(cb *ics.ComponentBase, loc *time.Location) (*eventData, error
 		return nil, errors.New("event too long")
 	}
 	title := strings.TrimSpace(propValue(cb, ics.ComponentPropertySummary))
-	if title == "" {
+	// An override (RECURRENCE-ID) without SUMMARY keeps an empty title, so it
+	// inherits the series title; an explicitly empty SUMMARY gets the placeholder.
+	if title == "" && (cb.GetProperty(ics.ComponentPropertyRecurrenceId) == nil || cb.GetProperty(ics.ComponentPropertySummary) != nil) {
 		title = "–"
 	}
 	d := &eventData{Title: truncate(title, 255), Start: start, End: end, AllDay: allDay, Visibility: "family", PersonIDs: []int64{}, UserIDs: []int64{}, Reminders: []int{}}
