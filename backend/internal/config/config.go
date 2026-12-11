@@ -52,7 +52,7 @@ func Load() Config {
 		DBMaxOpen:        int(getEnvInt("DB_MAX_OPEN", 10)),
 		DBMaxIdle:        int(getEnvInt("DB_MAX_IDLE", 5)),
 		DBMaxLifetime:    int(getEnvInt("DB_MAX_LIFETIME_MINUTES", 5)),
-		AllowedTypes:     getEnvList("ALLOWED_UPLOAD_TYPES", []string{"image/jpeg", "image/png", "application/pdf"}),
+		AllowedTypes:     getEnvList("ALLOWED_UPLOAD_TYPES", []string{"image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"}),
 		RateLimitMax:     int(getEnvInt("RATE_LIMIT_MAX", 200)),
 		RateLimitTTL:     int(getEnvInt("RATE_LIMIT_WINDOW_SECONDS", 60)),
 		AdminEmail:       getEnv("ADMIN_EMAIL", ""),

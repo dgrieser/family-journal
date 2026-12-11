@@ -405,6 +405,22 @@ func TestImportSkipsRDate(t *testing.T) {
 	}
 }
 
+// A RANGE=THISANDFUTURE override skips its whole series (master and overrides).
+func TestImportSkipsThisAndFutureRange(t *testing.T) {
+	ics := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\n" +
+		"BEGIN:VEVENT\r\nUID:s@example.com\r\nDTSTAMP:20261101T000000Z\r\nDTSTART:20261203T080000Z\r\nDTEND:20261203T090000Z\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nSUMMARY:S\r\nEND:VEVENT\r\n" +
+		"BEGIN:VEVENT\r\nUID:s@example.com\r\nDTSTAMP:20261101T000000Z\r\nRECURRENCE-ID;RANGE=THISANDFUTURE:20261210T080000Z\r\nDTSTART:20261210T100000Z\r\nDTEND:20261210T110000Z\r\nSUMMARY:S\r\nEND:VEVENT\r\n" +
+		"BEGIN:VEVENT\r\nUID:b@example.com\r\nDTSTAMP:20261101T000000Z\r\nDTSTART:20261204T080000Z\r\nDTEND:20261204T090000Z\r\nSUMMARY:B\r\nEND:VEVENT\r\n" +
+		"END:VCALENDAR\r\n"
+	events, skipped, err := parseICS([]byte(ics), time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].UID != "b@example.com" || skipped != 2 {
+		t.Fatalf("got %+v, %d skipped", events, skipped)
+	}
+}
+
 // storeExternal keeps a newer version stored by a concurrent refresh and refuses to
 // store when the owner left during the download.
 func TestStoreExternalChecksETagAndOwner(t *testing.T) {

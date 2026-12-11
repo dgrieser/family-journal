@@ -55,7 +55,8 @@ type Meta struct {
 	OwnerType string
 	OwnerID   *int64
 	UserID    int64
-	// AllowedTypes overrides the service default when not empty.
+	// AllowedTypes narrows the service default when not empty: a type must be
+	// in both lists, so a feature cannot accept a type the operator disabled.
 	AllowedTypes []string
 }
 
@@ -95,11 +96,7 @@ func (s *Service) SaveBytes(data []byte, originalName string, meta Meta) (*File,
 		return nil, ErrTooLarge
 	}
 	contentType := DetectType(data)
-	allowed := s.AllowedTypes
-	if len(meta.AllowedTypes) > 0 {
-		allowed = meta.AllowedTypes
-	}
-	if !contains(allowed, contentType) {
+	if (len(s.AllowedTypes) > 0 && !contains(s.AllowedTypes, contentType)) || (len(meta.AllowedTypes) > 0 && !contains(meta.AllowedTypes, contentType)) {
 		return nil, ErrInvalidType
 	}
 	name, err := randomName(contentType)

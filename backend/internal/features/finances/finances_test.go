@@ -202,6 +202,11 @@ func TestExpenseSplitAndReport(t *testing.T) {
 	if len(cats) != len(defaultCategories) || *cats[0].Key != "clothing" || cats[0].Name != "Kleidung" {
 		t.Fatalf("default categories: %+v", cats[0])
 	}
+	// A change of case only is a rename: the name is no longer translated by key.
+	renamed, err := f.s.UpdateCategory(f.owner, cats[1].ID, CategoryInput{Name: strings.ToUpper(cats[1].Name)})
+	if err != nil || renamed.Key != nil || renamed.Name != strings.ToUpper(cats[1].Name) {
+		t.Fatalf("case-only rename = %+v, %v", renamed, err)
+	}
 	health := cats[3]
 	if _, err := f.s.UpdateCategory(f.owner, health.ID, CategoryInput{Name: health.Name, DefaultShares: []Share{{UserID: f.owner.UserID, BasisPoints: 7000}, {UserID: f.parent.UserID, BasisPoints: 3000}}}); err != nil {
 		t.Fatal(err)
@@ -389,6 +394,10 @@ func TestReceiptUpload(t *testing.T) {
 	}
 	if _, err := f.s.UploadReceipt(context.Background(), f.owner, uploadHeader(t, "x.txt", []byte("hello world, not an image"))); err == nil {
 		t.Fatal("text file accepted as receipt")
+	}
+	// PDF is a receipt type, but the operator allows only PNG here.
+	if _, err := f.s.UploadReceipt(context.Background(), f.owner, uploadHeader(t, "bon.pdf", []byte("%PDF-1.4\n%âãÏÓ\n1 0 obj\n<<>>\nendobj\n"))); err == nil {
+		t.Fatal("type disabled by the operator accepted as receipt")
 	}
 	if _, err := f.s.UploadReceipt(context.Background(), f.caregiver, uploadHeader(t, "bon.png", pngBytes)); !errors.Is(err, services.ErrPermission) {
 		t.Fatalf("caregiver upload: %v", err)

@@ -552,18 +552,38 @@ func (s *Service) Create(scope services.AccessScope, in Input, save SaveFunc) (*
 		}
 		return nil, err
 	}
-	res, err := s.DB.Exec(`INSERT INTO documents (family_id, folder_id, title, category, document_date, file_id, tags, notes, created_by_user_id, created_at, updated_at)
+	// Document row and file link commit together: a failure leaves neither, so a
+	// retried upload cannot create a second document. The file is removed then.
+	tx, err := s.DB.Beginx()
+	if err != nil {
+		_ = s.Files.Delete(f.ID, scope.FamilyID)
+		return nil, err
+	}
+	defer func() {
+		if tx.Rollback() == nil {
+			_ = s.Files.Delete(f.ID, scope.FamilyID)
+		}
+	}()
+	res, err := tx.Exec(`INSERT INTO documents (family_id, folder_id, title, category, document_date, file_id, tags, notes, created_by_user_id, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())`,
 		scope.FamilyID, in.FolderID, in.Title, in.Category, in.DocumentDate, f.ID, joinTags(in.Tags), in.Notes, scope.UserID)
 	if err != nil {
-		_ = s.Files.Delete(f.ID, scope.FamilyID)
 		return nil, err
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
 		return nil, err
 	}
-	if err := s.Files.SetOwner(f.ID, scope.FamilyID, OwnerType, id); err != nil {
+	res, err = tx.Exec(`UPDATE files SET owner_id = ? WHERE id = ? AND family_id = ? AND owner_type = ? AND owner_id IS NULL`, id, f.ID, scope.FamilyID, OwnerType)
+	if err != nil {
+		return nil, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return nil, err
+	} else if n != 1 {
+		return nil, fmt.Errorf("document file %d could not be linked", f.ID)
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	s.notifyNew(scope, id, folder, in.Title)

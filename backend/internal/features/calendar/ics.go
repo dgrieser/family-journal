@@ -241,7 +241,28 @@ func parseICS(data []byte, loc *time.Location) ([]importedEvent, int, error) {
 	}
 	var overrides []override
 	skipped := 0
-	for _, ve := range cal.Events() {
+	events := cal.Events()
+	// RANGE=THISANDFUTURE overrides change all later occurrences, which this
+	// import cannot represent: skip the whole series like other unsupported rules.
+	unsupported := map[string]bool{}
+	for _, ve := range events {
+		rid := ve.GetProperty(ics.ComponentPropertyRecurrenceId)
+		if rid == nil {
+			continue
+		}
+		for name := range rid.ICalParameters {
+			if strings.EqualFold(name, string(ics.ParameterRange)) {
+				if uid := propValue(&ve.ComponentBase, ics.ComponentPropertyUniqueId); uid != "" {
+					unsupported[uid] = true
+				}
+			}
+		}
+	}
+	for _, ve := range events {
+		if unsupported[propValue(&ve.ComponentBase, ics.ComponentPropertyUniqueId)] {
+			skipped++
+			continue
+		}
 		// A time in a zone this server does not know would be read as floating time and
 		// land in the family zone at the wrong hour: skip such an event instead.
 		if unknownZone(ve) {

@@ -232,8 +232,9 @@ func (s *Service) UpdateCategory(scope services.AccessScope, id int64, in Catego
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	// A renamed default category is no longer translated by key.
-	if _, err := tx.Exec(`UPDATE expense_categories SET default_key = IF(name = ?, default_key, NULL), name = ?, color = ?, updated_at = UTC_TIMESTAMP()
+	// A renamed default category is no longer translated by key (also a change
+	// of case only, which the case-insensitive collation would not see).
+	if _, err := tx.Exec(`UPDATE expense_categories SET default_key = IF(BINARY name = BINARY ?, default_key, NULL), name = ?, color = ?, updated_at = UTC_TIMESTAMP()
 		WHERE id = ? AND family_id = ?`, in.Name, in.Name, in.Color, id, scope.FamilyID); err != nil {
 		return nil, err
 	}
