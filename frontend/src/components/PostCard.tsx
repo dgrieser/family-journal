@@ -1,14 +1,17 @@
 import { useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import api from '../api';
-import { MessageSquare, Trash2, Edit2, Download, User as UserIcon, Tag, Send, Paperclip } from 'lucide-react';
+import { MessageSquare, Trash2, Edit2, Download, User as UserIcon, Tag, Send, Paperclip, FolderInput } from 'lucide-react';
 import { useAuthStore } from '../store';
 import type { Post, Hashtag, Person, Attachment, Comment } from '../types';
+import { userName } from '../types';
 import { getTagColors, TAG_PATTERN } from '../utils/tagColors';
 import { extractError } from '../utils/apiError';
 import { ErrorAlert } from './ErrorAlert';
 import { PostForm } from './PostForm';
 import { ConfirmDialog } from './ConfirmDialog';
+import { SaveToVaultDialog } from './SaveToVaultDialog';
+import { useToneGate } from '../features/discussions/tone';
 
 function renderTextWithTags(text: string) {
   const parts = text.split(TAG_PATTERN);
@@ -38,6 +41,9 @@ interface PostCardProps {
 export const PostCard = ({ post, onUpdate }: PostCardProps) => {
   const { t, i18n } = useTranslation();
   const { user } = useAuthStore();
+  const canWrite = !!user?.capabilities.includes('journal.write');
+  const canEditOthers = user?.member_role === 'owner' || user?.member_role === 'parent';
+  const canModifyPost = canWrite && (canEditOthers || user?.id === post.user_id);
   const [isEditing, setIsEditing] = useState(false);
   const [commentText, setCommentText] = useState('');
   const [showComments, setShowComments] = useState(false);
@@ -45,7 +51,11 @@ export const PostCard = ({ post, onUpdate }: PostCardProps) => {
   const [editingCommentId, setEditingCommentId] = useState<number | null>(null);
   const [editCommentText, setEditCommentText] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [vaultAttachment, setVaultAttachment] = useState<Attachment | null>(null);
+  const canSaveToVault = !!user?.capabilities.includes('documents.write');
   const pendingDelete = useRef<(() => Promise<void>) | null>(null);
+  const tone = useToneGate();
+  const [commentSending, setCommentSending] = useState(false);
 
   const handleDelete = () => {
     pendingDelete.current = async () => {
@@ -58,14 +68,19 @@ export const PostCard = ({ post, onUpdate }: PostCardProps) => {
 
   const handleAddComment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!commentText.trim()) return;
+    if (!commentText.trim() || commentSending) return;
+    setCommentSending(true);
     try {
+      // Tone check before sending; "edit" or "use suggestion" keeps the text in the input.
+      if (!(await tone.approve(commentText, setCommentText))) return;
       await api.post(`/posts/${post.id}/comments`, { text: commentText });
       setCommentText('');
       setError(null);
       onUpdate();
     } catch (err) {
       setError(extractError(err, t('comment_error')));
+    } finally {
+      setCommentSending(false);
     }
   };
 
@@ -141,9 +156,9 @@ export const PostCard = ({ post, onUpdate }: PostCardProps) => {
                 : new Date(local).toLocaleDateString(i18n.language, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
             })()}
           </span>
-          <span className="text-xs text-stone-400 block mt-0.5">{post.user?.email}</span>
+          <span className="text-xs text-stone-400 block mt-0.5">{userName(post.user)}</span>
         </div>
-        {(user?.id === post.user_id || user?.role === 'admin') && (
+        {canModifyPost && (
           <div className="flex gap-1">
             <button
               onClick={() => setIsEditing(true)}
@@ -216,6 +231,16 @@ export const PostCard = ({ post, onUpdate }: PostCardProps) => {
                   <span className="truncate">{a.file_name}</span>
                   <Download size={12} className="flex-shrink-0 ml-1 text-stone-400" />
                 </a>
+                {canSaveToVault && (
+                  <button
+                    type="button"
+                    onClick={() => setVaultAttachment(a)}
+                    className="w-full flex items-center justify-center gap-1.5 p-1.5 text-xs text-stone-500 hover:text-violet-700 hover:bg-violet-50 rounded transition-colors"
+                  >
+                    <FolderInput size={12} />
+                    {t('save_to_vault')}
+                  </button>
+                )}
               </div>
             ))}
           </div>
@@ -233,6 +258,7 @@ export const PostCard = ({ post, onUpdate }: PostCardProps) => {
         </button>
       </div>
 
+      <SaveToVaultDialog attachment={vaultAttachment} onClose={() => setVaultAttachment(null)} />
       <ConfirmDialog
         open={confirmOpen}
         onConfirm={handleConfirmDelete}
@@ -245,7 +271,7 @@ export const PostCard = ({ post, onUpdate }: PostCardProps) => {
           {post.comments?.map((c: Comment) => (
             <div key={c.id} className="bg-slate-50 border border-slate-100 px-3 py-2 rounded group relative">
               <div className="text-xs text-stone-500 mb-0.5">
-                <span>{c.user?.email}</span>
+                <span>{userName(c.user)}</span>
                 <span className="mx-1 text-stone-300">·</span>
                 <span className="text-stone-400">{new Date(c.created_at).toLocaleString(i18n.language, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
               </div>
@@ -281,14 +307,17 @@ export const PostCard = ({ post, onUpdate }: PostCardProps) => {
               ) : (
                 <>
                   <div className="text-sm text-stone-700 pr-12">{c.text}</div>
-                  {(user?.id === c.user_id || user?.role === 'admin') && (
-                    <div className="absolute top-2 right-2 flex gap-0.5 opacity-0 group-hover:opacity-100 transition">
-                      <button
-                        onClick={() => handleEditComment(c)}
-                        className="p-0.5 text-stone-300 hover:text-violet-500"
-                      >
-                        <Edit2 size={13} />
-                      </button>
+                  {canWrite && (user?.id === c.user?.id || canEditOthers) && (
+                    <div className="absolute top-2 right-2 flex gap-0.5 sm:opacity-0 sm:group-hover:opacity-100 transition">
+                      {user?.id === c.user?.id && (
+                        <button
+                          onClick={() => handleEditComment(c)}
+                          className="p-0.5 text-stone-300 hover:text-violet-500"
+                          aria-label={t('edit')}
+                        >
+                          <Edit2 size={13} />
+                        </button>
+                      )}
                       <button
                         onClick={() => handleDeleteComment(c.id)}
                         className="p-0.5 text-stone-300 hover:text-red-500"
@@ -311,11 +340,13 @@ export const PostCard = ({ post, onUpdate }: PostCardProps) => {
             />
             <button
               type="submit"
-              className="bg-violet-600 text-white px-3 py-2 text-sm hover:bg-violet-500 transition-colors flex items-center"
+              disabled={commentSending}
+              className="bg-violet-600 text-white px-3 py-2 text-sm hover:bg-violet-500 disabled:opacity-60 transition-colors flex items-center"
             >
               <Send size={14} />
             </button>
           </form>
+          {tone.dialog}
         </div>
       )}
     </div>

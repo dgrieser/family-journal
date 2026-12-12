@@ -1,7 +1,10 @@
 export const APP_ROUTE_SEGMENTS = {
+  JOURNAL: 'journal',
   PERSONS: 'persons',
   HASHTAGS: 'hashtags',
   PROFILE: 'profile',
+  FAMILY: 'family',
+  NOTIFICATIONS: 'notifications',
   ADMIN: 'admin',
   AUTH: 'auth',
   LOGIN: 'login',
@@ -11,12 +14,17 @@ export const APP_ROUTE_SEGMENTS = {
 
 export const APP_ROUTES = {
   ROOT: '/',
+  JOURNAL: `/${APP_ROUTE_SEGMENTS.JOURNAL}`,
   PERSONS: `/${APP_ROUTE_SEGMENTS.PERSONS}`,
   HASHTAGS: `/${APP_ROUTE_SEGMENTS.HASHTAGS}`,
   PROFILE: `/${APP_ROUTE_SEGMENTS.PROFILE}`,
+  FAMILY: `/${APP_ROUTE_SEGMENTS.FAMILY}`,
+  NOTIFICATIONS: `/${APP_ROUTE_SEGMENTS.NOTIFICATIONS}`,
   ADMIN: `/${APP_ROUTE_SEGMENTS.ADMIN}`,
   AUTH_LOGIN: `/${APP_ROUTE_SEGMENTS.AUTH}/${APP_ROUTE_SEGMENTS.LOGIN}`,
   AUTH_REGISTER: `/${APP_ROUTE_SEGMENTS.AUTH}/${APP_ROUTE_SEGMENTS.REGISTER}`,
+  INVITE: '/invite/:token',
+  SHARE: '/s/:token',
 } as const;
 
 export const API_ROUTES = {

@@ -61,7 +61,7 @@ func TestFreshSchemaStaysCompatibleWithFollowUpMigrations(t *testing.T) {
 
 func TestSplitSQLStatementsHandlesGuardedMigrations(t *testing.T) {
 	tests := []struct {
-		file          string
+		file           string
 		wantStatements int
 	}{
 		{file: "003_mentions_person_on_delete_set_null.sql", wantStatements: 17},

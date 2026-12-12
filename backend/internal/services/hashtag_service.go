@@ -6,17 +6,21 @@ import (
 	"familyjournal/backend/internal/models"
 )
 
-func (s *Service) ListAllHashtags() ([]models.Hashtag, error) {
-	tags, err := s.Hashtags.ListAllHashtags()
+func (s *Service) ListAllHashtags(scope AccessScope) ([]models.Hashtag, error) {
+	tags, err := s.Hashtags.ListAllHashtags(scope.FamilyID)
 	if err != nil {
 		return nil, err
 	}
 	return ensureSlice(tags), nil
 }
 
-func (s *Service) CreateHashtag(userID int64, name string) (*models.Hashtag, error) {
+func (s *Service) CreateHashtag(scope AccessScope, name string) (*models.Hashtag, error) {
+	if err := scope.Require(CapJournalWrite); err != nil {
+		return nil, err
+	}
 	name = strings.TrimSpace(name)
-	tag := &models.Hashtag{Name: name, CreatedByUserID: &userID}
+	userID := scope.UserID
+	tag := &models.Hashtag{FamilyID: scope.FamilyID, Name: name, CreatedByUserID: &userID}
 	if err := s.Hashtags.CreateHashtag(tag); err != nil {
 		return nil, err
 	}
@@ -24,10 +28,16 @@ func (s *Service) CreateHashtag(userID int64, name string) (*models.Hashtag, err
 }
 
 func (s *Service) UpdateHashtag(scope AccessScope, tag *models.Hashtag) error {
+	if err := scope.Require(CapJournalWrite); err != nil {
+		return err
+	}
 	tag.Name = strings.TrimSpace(tag.Name)
-	return s.Hashtags.UpdateHashtag(tag, scope.OwnerFilter())
+	return s.Hashtags.UpdateHashtag(tag, scope.FamilyID, scope.OwnerFilter())
 }
 
 func (s *Service) DeleteHashtag(scope AccessScope, id int64) error {
-	return s.Hashtags.DeleteHashtag(id, scope.OwnerFilter())
+	if err := scope.Require(CapJournalWrite); err != nil {
+		return err
+	}
+	return s.Hashtags.DeleteHashtag(id, scope.FamilyID, scope.OwnerFilter())
 }

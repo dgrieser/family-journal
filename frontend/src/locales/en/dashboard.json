@@ -1,0 +1,23 @@
+{
+  "nav": "Overview",
+  "greeting": "Hello {{name}}",
+  "customize": "Customize overview",
+  "campaigns": "Appointment search – next up",
+  "campaigns_empty": "Nothing due right now.",
+  "due": "due",
+  "reachable_now": "reachable now",
+  "events": "Upcoming events",
+  "events_empty": "No events in the next 7 days.",
+  "confirmations_pending_one": "1 event is waiting for your confirmation.",
+  "confirmations_pending_other": "{{count}} events are waiting for your confirmation.",
+  "timetable": "Timetable today",
+  "timetable_empty": "No lessons today.",
+  "todos": "My tasks",
+  "todos_empty": "No open tasks.",
+  "handover": "Next handover",
+  "open_items_one": "1 item still open",
+  "open_items_other": "{{count}} items still open",
+  "discussions": "Open discussions",
+  "journal": "Latest entries",
+  "journal_empty": "No entries yet."
+}
